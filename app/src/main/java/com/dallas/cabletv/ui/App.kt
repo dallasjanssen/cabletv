@@ -48,6 +48,7 @@ import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
 import com.dallas.cabletv.data.ChannelLink
+import com.dallas.cabletv.data.FavoritesShare
 import com.dallas.cabletv.data.ChannelSource
 import com.dallas.cabletv.data.channelCacheKey
 import com.dallas.cabletv.data.CrashLog
@@ -421,6 +422,13 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val toggleFavorite: (LiveChannel) -> Unit = { ch ->
         userState.toggleFavorite(ch.id)
         favorites = userState.favorites()
+    }
+    // The Lounge home screen shows these favorites. Only ids, numbers, names and logos are shared, and
+    // an empty channel list (still loading) never replaces the last saved copy.
+    LaunchedEffect(channels, favorites) {
+        if (channels.isEmpty()) return@LaunchedEffect
+        val shared = FavoritesShare.build(channels, favorites)
+        withContext(Dispatchers.IO) { runCatching { FavoritesShare.save(context, shared) } }
     }
     val profileName = profiles.firstOrNull { it.id == profileId }?.name ?: "Main"
     var showProfiles by remember { mutableStateOf(false) }
