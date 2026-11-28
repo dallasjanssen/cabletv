@@ -46,8 +46,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
+import com.dallas.cabletv.data.ChannelCache
 import com.dallas.cabletv.data.ChannelLink
 import com.dallas.cabletv.data.ChannelSource
+import com.dallas.cabletv.data.channelCacheKey
 import com.dallas.cabletv.data.CrashLog
 import com.dallas.cabletv.data.EpgCache
 import com.dallas.cabletv.data.HA_PAUSED
@@ -181,6 +183,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // ------------------------------------------------------------ Profiles
     val profileStore = remember { ProfileStore(context) }
     val lineupStore = remember { LineupStore(context) }
+    val channelCache = remember { ChannelCache(context) }
     val backupStore = remember { BackupStore(context, store, profileStore, lineupStore) }
     var profiles by remember { mutableStateOf(profileStore.profiles()) }
     var profileId by remember { mutableStateOf(profileStore.active()) }
@@ -272,28 +275,43 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // A saved, synced or restored lineup reloads the channels, so the new numbers show at once.
     val lineupRevision by LineupChanges.revision.collectAsState()
     LaunchedEffect(settings.xtreamServer, settings.xtreamUser, settings.xtreamPass, settings.m3uUrl, settings.stalkerUrl, settings.stalkerMac, channelReload, lineupRevision) {
-        loadedChannels = emptyList()
         channelError = null
-        if (!settings.hasLiveSource) {
+        val s = settings
+        if (!s.hasLiveSource) {
+            loadedChannels = emptyList()
             channelsLoading = false
+            withContext(Dispatchers.IO) { runCatching { channelCache.clear() } }
             return@LaunchedEffect
         }
-        channelsLoading = true
-        val s = settings
-        withContext(Dispatchers.IO) {
-            runCatching { ChannelSource.loadReport(s) }
-                .map { it.copy(channels = applyLineup(it.channels, lineupStore.load())) }
+        // The last complete list shows at once, so the start does not wait on the provider.
+        // The download then replaces it. A failed download keeps the saved list on screen.
+        val key = channelCacheKey(s.xtreamServer, s.xtreamUser, s.xtreamPass, s.m3uUrl, s.stalkerUrl, s.stalkerMac)
+        val saved = withContext(Dispatchers.IO) {
+            runCatching { channelCache.load(key)?.let { applyLineup(it, lineupStore.load()) } }.getOrNull()
         }
+        val cached = saved != null
+        loadedChannels = saved ?: emptyList()
+        channelsLoading = !cached
+        val fresh = withContext(Dispatchers.IO) {
+            runCatching { ChannelSource.loadReport(s) }
+                .onSuccess { report ->
+                    // Only a complete download replaces the saved list. A partial one still shows, but is not kept.
+                    if (report.problems.isEmpty()) channelCache.save(key, report.channels)
+                }
+        }
+        val lineup = withContext(Dispatchers.IO) { lineupStore.load() }
+        fresh.map { it.copy(channels = applyLineup(it.channels, lineup)) }
             .onSuccess { report ->
-                loadedChannels = report.channels
                 val problems = report.problems.joinToString(" ")
                 if (report.channels.isEmpty()) {
-                    if (problems.isNotBlank()) channelError = problems
-                } else if (problems.isNotBlank()) {
-                    showToast(problems)
+                    if (!cached && problems.isNotBlank()) channelError = problems
+                    else if (cached && problems.isNotBlank()) showToast(problems)
+                } else {
+                    loadedChannels = report.channels
+                    if (problems.isNotBlank()) showToast(problems)
                 }
             }
-            .onFailure { channelError = friendlyError(it) }
+            .onFailure { if (cached) showToast(friendlyError(it)) else channelError = friendlyError(it) }
         channelsLoading = false
     }
 
