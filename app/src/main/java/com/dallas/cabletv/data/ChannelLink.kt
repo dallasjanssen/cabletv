@@ -14,6 +14,7 @@ const val CHANNEL_LINK_SCHEME = "cabletv"
  *   cabletv://channel?name=ESPN
  *   cabletv://channel?id=1234      the provider's stream id
  *   cabletv://live                 live TV on the last channel
+ *   cabletv://jellyfin/<itemId>    the details page of a Jellyfin title, to resume it
  *
  * A name in the path keeps a plus sign as it is, so cabletv://channel/Disney+ works. In a query,
  * write a plus sign as %2B.
@@ -23,7 +24,12 @@ sealed interface ChannelLink {
     data class Name(val name: String) : ChannelLink
     data class Id(val id: String) : ChannelLink
     data object Live : ChannelLink
+    /** A Jellyfin movie or episode, by its item id. Opened by the Lounge home screen's Continue Watching. */
+    data class JellyfinItem(val id: String) : ChannelLink
 }
+
+/** Jellyfin item ids are hex, with or without dashes. Anything else is refused. */
+private val JELLYFIN_ID = Regex("[A-Za-z0-9-]{1,64}")
 
 /** Reads a cabletv:// link. Null for any other link, or a channel link with nothing to look for. */
 fun parseChannelLink(link: String): ChannelLink? {
@@ -41,6 +47,7 @@ fun parseChannelLink(link: String): ChannelLink? {
 
     return when (host) {
         "live" -> ChannelLink.Live
+        "jellyfin" -> (params["id"] ?: path).takeIf { JELLYFIN_ID.matches(it) }?.let { ChannelLink.JellyfinItem(it) }
         "channel", "tune" -> {
             params["number"]?.toIntOrNull()?.let { return ChannelLink.Number(it) }
             params["id"]?.takeIf { it.isNotEmpty() }?.let { return ChannelLink.Id(it) }
@@ -61,6 +68,7 @@ fun describeChannelLink(link: ChannelLink): String = when (link) {
     is ChannelLink.Name -> link.name
     is ChannelLink.Id -> "That channel"
     ChannelLink.Live -> "Live TV"
+    is ChannelLink.JellyfinItem -> "That title"
 }
 
 /**
@@ -74,7 +82,7 @@ fun findLinkedChannel(channels: List<LiveChannel>, link: ChannelLink): LiveChann
     is ChannelLink.Number -> channels.firstOrNull { it.number == link.number }
     is ChannelLink.Id -> channels.firstOrNull { it.id == link.id } ?: channels.firstOrNull { it.id.equals(link.id, ignoreCase = true) }
     is ChannelLink.Name -> closestByName(channels, link.name)
-    ChannelLink.Live -> null
+    ChannelLink.Live, is ChannelLink.JellyfinItem -> null
 }
 
 private fun closestByName(channels: List<LiveChannel>, name: String): LiveChannel? {

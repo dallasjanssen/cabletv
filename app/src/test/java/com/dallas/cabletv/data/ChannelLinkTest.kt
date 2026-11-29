@@ -35,6 +35,16 @@ class ChannelLinkTest {
     }
 
     @Test
+    fun jellyfinTitles() {
+        assertEquals(ChannelLink.JellyfinItem("a1b2c3d4e5f6"), parseChannelLink("cabletv://jellyfin/a1b2c3d4e5f6"))
+        assertEquals(ChannelLink.JellyfinItem("a1b2-c3d4"), parseChannelLink("cabletv://jellyfin?id=a1b2-c3d4"))
+        // Ids are only letters, digits and dashes, so a path can't reach anything else on the server.
+        assertNull(parseChannelLink("cabletv://jellyfin/..%2Fadmin"))
+        assertNull(parseChannelLink("cabletv://jellyfin/"))
+        assertNull(findLinkedChannel(listOf(ch(1, "ESPN")), ChannelLink.JellyfinItem("abc")))
+    }
+
+    @Test
     fun liveOpensTheLastChannel() {
         assertEquals(ChannelLink.Live, parseChannelLink("cabletv://live"))
         assertEquals(ChannelLink.Live, parseChannelLink("cabletv://live/"))

@@ -48,6 +48,7 @@ import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
 import com.dallas.cabletv.data.ChannelLink
+import com.dallas.cabletv.data.ContinueShare
 import com.dallas.cabletv.data.FavoritesShare
 import com.dallas.cabletv.data.ChannelSource
 import com.dallas.cabletv.data.channelCacheKey
@@ -802,6 +803,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             .onSuccess {
                 jellyfinShelves = it.first
                 jellyfinBrowse = it.second
+                // The Lounge home screen shows Continue Watching too. Let it know the list moved on.
+                runCatching { ContinueShare.invalidate(context) }
             }
             .onFailure { jellyfinError = friendlyError(it) }
         jellyfinLoading = false
@@ -1040,6 +1043,17 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             if (link != null) onLinkHandled() else companionLink = null
         }
         val request = parseChannelLink(text)
+        // A Jellyfin title from the Lounge home screen opens its details page, through the same
+        // lock as On Demand, so Resume is one press away.
+        if (request is ChannelLink.JellyfinItem) {
+            val item = if (settings.jellyfinServer.isBlank() || jellyfinToken.isBlank() || jellyfinUserId.isBlank()) null
+            else withContext(Dispatchers.IO) {
+                runCatching { JellyfinClient(settings.jellyfinServer, jellyfinToken, jellyfinUserId).item(request.id) }.getOrNull()
+            }
+            if (item != null) companionTitle = item else showToast("That title isn't available")
+            onHandled()
+            return@LaunchedEffect
+        }
         if (request == null || !settings.hasLiveSource) {
             onHandled()
             return@LaunchedEffect
