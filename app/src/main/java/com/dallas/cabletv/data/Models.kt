@@ -59,6 +59,8 @@ data class VodItem(
     val runtimeMinutes: Int? = null,
     /** How much has been watched, from 0 to 1, when known. */
     val progress: Float? = null,
+    /** Where playback was left, in milliseconds, when the source knows it (Jellyfin resume list). */
+    val positionMs: Long = 0L,
     /** Provider or library category, used to browse and to apply the parental lock. */
     val category: String = "",
     /** The parent series id of an episode. */
