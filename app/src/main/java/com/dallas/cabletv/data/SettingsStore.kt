@@ -55,6 +55,7 @@ class SettingsStore(context: Context) {
         jellyfinServer = prefs.getString(K_JS, "").orEmpty(),
         jellyfinToken = prefs.getString(K_JT, "").orEmpty(),
         jellyfinUserId = prefs.getString(K_JU, "").orEmpty(),
+        jellyfinNextUpDays = prefs.getInt(K_NEXT_UP_DAYS, 30),
         hiddenFilters = prefs.getString(K_HIDDEN, "").orEmpty(),
         stripPrefixes = prefs.getBoolean(K_STRIP, false),
         lockedFilters = prefs.getString(K_LOCKED, "").orEmpty(),
@@ -89,6 +90,7 @@ class SettingsStore(context: Context) {
             .putString(K_JS, s.jellyfinServer)
             .putString(K_JT, s.jellyfinToken)
             .putString(K_JU, s.jellyfinUserId)
+            .putInt(K_NEXT_UP_DAYS, s.jellyfinNextUpDays)
             .putString(K_HIDDEN, s.hiddenFilters)
             .putBoolean(K_STRIP, s.stripPrefixes)
             .putString(K_LOCKED, s.lockedFilters)
@@ -193,6 +195,7 @@ class SettingsStore(context: Context) {
         const val K_JS = "jellyfin_server"
         const val K_JT = "jellyfin_token"
         const val K_JU = "jellyfin_user_id"
+        const val K_NEXT_UP_DAYS = "jellyfin_next_up_days"
         const val K_HIDDEN = "hidden_filters"
         const val K_STRIP = "strip_prefixes"
         const val K_LOCKED = "locked_filters"

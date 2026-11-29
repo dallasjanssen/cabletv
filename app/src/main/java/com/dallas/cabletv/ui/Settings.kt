@@ -560,7 +560,7 @@ fun SettingsScreen(
                 SettingsPane.Library -> LibraryPane(jellyfinSignedIn, drafts, libraryBusy, libraryMessage, onSave = { saveLibrary() }, onSignOut = {
                     onJellyfinSave(settings.copy(jellyfinToken = "", jellyfinUserId = ""))
                     libraryMessage = "Signed out of Jellyfin for this profile."
-                })
+                }, nextUpDays = settings.jellyfinNextUpDays, onNextUpDays = { onJellyfinSave(settings.copy(jellyfinNextUpDays = it)) })
                 SettingsPane.Channels -> ChannelsPane(
                     settings, allChannels, hiddenFilters, onHiddenFilters, onSave, arrangingChannel
                 ) { arrangingChannel = it }
@@ -816,7 +816,9 @@ private fun LibraryPane(
     busy: Boolean,
     message: String?,
     onSave: () -> Unit,
-    onSignOut: () -> Unit
+    onSignOut: () -> Unit,
+    nextUpDays: Int,
+    onNextUpDays: (Int) -> Unit
 ) {
     PaneTitle("Movies & Shows", "Add your Jellyfin server to see your own library. Movies and shows from your TV provider appear on their own.")
     if (signedIn) StatusChip("Signed in to Jellyfin", ok = true) else StatusChip("Jellyfin is not set up", ok = false)
@@ -832,6 +834,28 @@ private fun LibraryPane(
         if (signedIn) ConfirmButton("Sign out", "Press again to sign out", onSignOut)
     }
     Message(message)
+    if (signedIn) {
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Next up")
+        // Saves as soon as it changes, like the other settings on this page.
+        CycleRow(
+            "Look back",
+            nextUpLabel(nextUpDays),
+            "Shows watched within this long stay in the Next up row on Home."
+        ) {
+            val at = NEXT_UP_CHOICES.indexOf(nextUpDays)
+            onNextUpDays(NEXT_UP_CHOICES[(if (at < 0) 0 else at + 1) % NEXT_UP_CHOICES.size])
+        }
+    }
+}
+
+/** The Next Up windows the setting cycles through. Zero means no limit. */
+private val NEXT_UP_CHOICES = listOf(7, 30, 90, 0)
+
+private fun nextUpLabel(days: Int): String = when {
+    days <= 0 -> "No limit"
+    days == 1 -> "1 day"
+    else -> "$days days"
 }
 
 @Composable

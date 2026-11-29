@@ -28,7 +28,8 @@ data class ContinueRow(
 )
 
 /**
- * Jellyfin's Continue Watching for the Lounge home screen, served by [FavoritesProvider].
+ * Pick-up list for the Lounge home screen, served by [FavoritesProvider]: Continue Watching and Next Up
+ * from Jellyfin and from the IPTV provider, merged most recent first.
  * Image addresses carry the Jellyfin login, so Lounge never gets them: it asks for
  * content://…/image/<kind>/<id> and Cable TV fetches and caches the picture itself.
  */
@@ -48,14 +49,28 @@ object ContinueShare {
     fun imageUri(context: Context, kind: String, id: String): Uri =
         Uri.parse("content://${context.packageName}.favorites/image/$kind/$id")
 
-    /** Continue Watching, at most a minute old. Empty when Jellyfin isn't signed in or can't be reached. */
+    /** The pick-up list, at most a minute old. Sources that are not set up or cannot be reached are left out. */
     @Synchronized
     fun items(context: Context): List<VodItem> {
         val now = System.currentTimeMillis()
         if (now - cachedAt < TTL_MS) return cached
-        cached = runCatching { activeJellyfin(context)?.continueWatching(12) }.getOrNull().orEmpty()
+        cached = runCatching { buildPickUp(context) }.getOrDefault(emptyList())
         cachedAt = now
         return cached
+    }
+
+    private fun buildPickUp(context: Context): List<VodItem> {
+        val store = UserStateStore(context, ProfileStore(context).active())
+        val jellyfin = activeJellyfin(context)
+        val days = SettingsStore(context).load().jellyfinNextUpDays
+        val progress = store.seriesProgress()
+        // This device's own resume points, from any source, plus Jellyfin's list for titles watched elsewhere.
+        val resume = store.continueWatching().map { (item, _) -> PickUpEntry(item, store.playedAt(item)) } +
+            runCatching { jellyfin?.continueWatching(12) }.getOrNull().orEmpty()
+                .map { PickUpEntry(it, store.playedAt(it)) }
+        val jellyfinNext = runCatching { jellyfin?.nextUp(12, days) }.getOrNull().orEmpty()
+            .map { PickUpEntry(it, seriesTime(progress, it)) }
+        return mergePickUp(resume, jellyfinNext + ProviderNextUp.next(context, progress))
     }
 
     /** Drops the cached list and tells Lounge, after Cable TV reloads its own shelves. */

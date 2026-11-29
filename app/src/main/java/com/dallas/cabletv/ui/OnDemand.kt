@@ -3,6 +3,7 @@ package com.dallas.cabletv.ui
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -29,6 +30,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -36,6 +39,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -45,12 +49,21 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
 import coil.compose.AsyncImage
 import com.dallas.cabletv.data.HA_PAUSED
 import com.dallas.cabletv.data.HA_PLAYING
 import com.dallas.cabletv.data.HomeAssistantReporter
 import com.dallas.cabletv.data.JellyfinClient
+import com.dallas.cabletv.data.PlaybackSegment
+import com.dallas.cabletv.data.SegmentKind
+import com.dallas.cabletv.data.SubtitleLook
+import com.dallas.cabletv.data.SubtitleStyle
+import com.dallas.cabletv.data.TrickplayPreviews
+import com.dallas.cabletv.data.VodPrefs
+import com.dallas.cabletv.data.activeSegment
 import com.dallas.cabletv.data.Settings
 import com.dallas.cabletv.data.UserStateStore
 import com.dallas.cabletv.data.VodItem
@@ -66,13 +79,15 @@ import kotlinx.coroutines.withContext
 /** Everything the movie and show rows need, loaded once by the app and shared with Home. */
 data class VodShelves(
     val continueWatching: List<VodItem> = emptyList(),
+    /** The next unwatched episode of each show the viewer follows. */
+    val nextUp: List<VodItem> = emptyList(),
     val recent: List<VodItem> = emptyList(),
     val movies: List<VodItem> = emptyList(),
     val series: List<VodItem> = emptyList(),
     val loading: Boolean = false,
     val error: String? = null
 ) {
-    val isEmpty: Boolean get() = continueWatching.isEmpty() && recent.isEmpty() && movies.isEmpty() && series.isEmpty()
+    val isEmpty: Boolean get() = continueWatching.isEmpty() && nextUp.isEmpty() && recent.isEmpty() && movies.isEmpty() && series.isEmpty()
 }
 
 private fun keyOf(item: VodItem) = "${item.source}:${item.id}"
@@ -99,6 +114,7 @@ private fun libraryRows(shelves: VodShelves): List<LibraryRow> {
     }
     val labelled = listOfNotNull(
         shelves.continueWatching.takeIf { it.isNotEmpty() }?.let { "Continue watching" to it },
+        shelves.nextUp.takeIf { it.isNotEmpty() }?.let { "Next up" to it },
         shelves.recent.takeIf { it.isNotEmpty() }?.let { "Recently added" to it }
     ) + grouped("Movies", shelves.movies) + grouped("Shows", shelves.series)
     // List keys must be unique, so a label seen before gets a number. Cards in a row are unique too.
@@ -140,6 +156,7 @@ fun OnDemandScreen(
     pendingVod: VodItem?,
     onPendingConsumed: () -> Unit,
     onPlaybackEnded: () -> Unit,
+    onWatchedChanged: () -> Unit = {},
     onLeaveDetail: () -> Unit,
     jellyfinToken: String = "",
     jellyfinUserId: String = "",
@@ -283,6 +300,8 @@ fun OnDemandScreen(
                 season = detailSeason,
                 onSeason = { detailSeason = it },
                 listState = episodeList,
+                jellyfin = jellyfin,
+                onWatchedChanged = onWatchedChanged,
                 onPlay = { item, fromStart -> play(item, fromStart) }
             )
         }
@@ -421,6 +440,8 @@ private fun DetailScreen(
     season: Int?,
     onSeason: (Int) -> Unit,
     listState: LazyListState,
+    jellyfin: JellyfinClient?,
+    onWatchedChanged: () -> Unit,
     onPlay: (VodItem, Boolean) -> Unit
 ) {
     var details by remember(item.id) { mutableStateOf(item) }
@@ -442,22 +463,29 @@ private fun DetailScreen(
     val episodeFocus = remember { FocusRequester() }
     val scope = rememberCoroutineScope()
     val isSeries = item.type == "Series"
-    val resumeMs = remember(item.id, resumeTick) { if (isSeries) 0L else store.resumePosition(item) }
+    // Watched state changed on this page. Lists below it read these, so they show the change at once.
+    var watchedTick by remember(item.id) { mutableIntStateOf(0) }
+    var movieWatched by remember(item.id) { mutableStateOf(item.played) }
+    var episodeOverrides by remember(item.id) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var watchedNote by remember(item.id) { mutableStateOf<String?>(null) }
+    val resumeMs = remember(item.id, resumeTick, watchedTick) { if (isSeries) 0L else store.resumePosition(item) }
 
     val list = episodes.orEmpty()
     // This show's episodes with a saved place, most recent first, with how far each got.
-    val saved = remember(episodes, resumeTick) {
+    val saved = remember(episodes, resumeTick, watchedTick) {
         val byKey = list.associateBy { keyOf(it) }
         store.continueWatching().mapNotNull { (entry, _) -> byKey[keyOf(entry)]?.let { it to (entry.progress ?: 0f) } }
     }
     val watched = remember(saved) { saved.filter { it.second >= WATCHED_FRACTION }.map { it.first.id }.toSet() }
+    // An episode is watched when the viewer marked it, or when Jellyfin or a saved place says so.
+    fun isWatched(ep: VodItem): Boolean = episodeOverrides[ep.id] ?: (ep.played || ep.id in watched)
     // For a show, Resume picks the episode watched most recently. When that one was watched to the
     // end, the one after it plays. Otherwise the first unwatched one.
     val latest = saved.firstOrNull()
     val resumeEpisode = latest?.takeIf { it.second < WATCHED_FRACTION }?.first
     val startEpisode = resumeEpisode
         ?: latest?.first?.let { done -> list.getOrNull(list.indexOfFirst { it.id == done.id } + 1) }
-        ?: list.firstOrNull { !it.played && it.id !in watched }
+        ?: list.firstOrNull { !isWatched(it) }
         ?: list.firstOrNull()
     val seasons = remember(episodes) { list.mapNotNull { it.season }.distinct().sorted() }
     val shownSeason = season?.takeIf { it in seasons } ?: startEpisode?.season ?: seasons.firstOrNull()
@@ -487,6 +515,26 @@ private fun DetailScreen(
             )
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Tv.Bg)))
+        }
+
+        // Marks titles watched or unwatched on the Jellyfin server, then here. Unwatched also clears the saved place.
+        fun setWatched(targets: List<VodItem>, watchedNow: Boolean) {
+            val c = jellyfin ?: return
+            val remote = targets.filter { it.source == "jellyfin" }
+            scope.launch {
+                val done = withContext(Dispatchers.IO) {
+                    remote.map { t -> runCatching { c.setPlayed(t.id, watchedNow) }.isSuccess }
+                }
+                val ok = remote.filterIndexed { i, _ -> done[i] }
+                if (ok.isNotEmpty()) {
+                    ok.forEach { store.clearResume(it) }
+                    if (!isSeries) movieWatched = watchedNow
+                    episodeOverrides = episodeOverrides + ok.associate { it.id to watchedNow }
+                    watchedTick++
+                    onWatchedChanged()
+                }
+                watchedNote = if (ok.size == remote.size) null else "Jellyfin did not update every title. Try again."
+            }
         }
 
         val info: @Composable ColumnScope.() -> Unit = {
@@ -535,6 +583,19 @@ private fun DetailScreen(
                     )
                 }
             }
+            if (item.source == "jellyfin" && jellyfin != null && (!isSeries || shown.isNotEmpty())) {
+                val seasonWatched = isSeries && shown.all { isWatched(it) }
+                val label = when {
+                    isSeries && seasonWatched -> "Mark season unwatched"
+                    isSeries -> "Mark season watched"
+                    movieWatched -> "Mark unwatched"
+                    else -> "Mark watched"
+                }
+                PillButton(label, {
+                    if (isSeries) setWatched(shown, !seasonWatched) else setWatched(listOf(item), !movieWatched)
+                }, icon = TvIcons.Check)
+            }
+            watchedNote?.let { Text(it, style = TvType.Caption, color = Tv.Ink3) }
         }
 
         val episodesList: @Composable ColumnScope.() -> Unit = {
@@ -561,7 +622,7 @@ private fun DetailScreen(
                     EpisodeRow(
                         ep,
                         resumed = resumeEpisode?.id == ep.id,
-                        watched = ep.played || ep.id in watched,
+                        watched = isWatched(ep),
                         modifier = if (ep.id == focusEpisodeId) Modifier.focusRequester(episodeFocus) else Modifier,
                         onClick = { onPlay(ep, resumeEpisode?.id != ep.id) }
                     )
@@ -669,6 +730,31 @@ private fun VodPlayer(
     val root = remember { FocusRequester() }
     val seek = remember { FocusRequester() }
     val playNow = remember { FocusRequester() }
+    val skipFocus = remember { FocusRequester() }
+    val vodPrefs = remember { VodPrefs(context) }
+    var subtitleStyle by remember { mutableStateOf(vodPrefs.subtitleStyle()) }
+    // Jellyfin's seek thumbnails and skip markers. Both are missing for Xtream titles and older servers.
+    var previews by remember(item.id) { mutableStateOf<TrickplayPreviews?>(null) }
+    var segments by remember(item.id) { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
+    // The thumbnail above the seek bar after a skip or a tap. It stays for a moment, then goes.
+    var scrubTarget by remember { mutableStateOf<Long?>(null) }
+    var scrubTick by remember { mutableIntStateOf(0) }
+    var scrubImage by remember { mutableStateOf<ImageBitmap?>(null) }
+    LaunchedEffect(item.id) {
+        val c = jellyfin ?: return@LaunchedEffect
+        val (info, found) = withContext(Dispatchers.IO) {
+            runCatching { c.trickplay(item.id) }.getOrNull() to runCatching { c.segments(item.id) }.getOrDefault(emptyList())
+        }
+        previews = info?.let { inf -> TrickplayPreviews(inf) { tile -> runCatching { c.trickplayTile(item.id, inf.width, tile) }.getOrNull() } }
+        segments = found
+    }
+    LaunchedEffect(scrubTick) {
+        if (scrubTick == 0) return@LaunchedEffect
+        val at = scrubTarget ?: return@LaunchedEffect
+        scrubImage = withContext(Dispatchers.IO) { previews?.thumbnail(at) }?.asImageBitmap()
+        delay(2_000)
+        scrubTarget = null
+    }
 
     fun savePosition() {
         val d = player.duration
@@ -814,24 +900,39 @@ private fun VodPlayer(
     }
 
     // The controls hide after five seconds without a key, unless paused.
-    LaunchedEffect(controls, lastKey, playingNow, tracks) {
-        if (controls && playingNow && !tracks) {
+    // A skip button is up while the intro or credits play, so the controls stay until it is gone.
+    val segmentNow = if (pendingNext == null) activeSegment(segments, position) else null
+    val segmentKey = segmentNow?.let { it.kind to it.startMs }
+    LaunchedEffect(segmentKey) {
+        if (segmentKey != null) {
+            controls = true
+            lastKey = System.currentTimeMillis()
+        }
+    }
+    LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey) {
+        if (controls && playingNow && !tracks && segmentKey == null) {
             delay(5000)
             controls = false
         }
     }
 
     // One place decides where focus goes: the countdown, the seek bar, or the picture itself.
-    LaunchedEffect(controls, tracks, pendingNext) {
+    LaunchedEffect(controls, tracks, pendingNext, segmentKey) {
         withFrameNanos { }
         runCatching {
             when {
                 pendingNext != null -> playNow.requestFocus()
                 tracks -> Unit
+                controls && segmentKey != null -> skipFocus.requestFocus()
                 controls -> seek.requestFocus()
                 else -> root.requestFocus()
             }
         }
+    }
+
+    fun showScrub(at: Long) {
+        scrubTarget = at
+        scrubTick++
     }
 
     fun skip(ms: Long) {
@@ -841,12 +942,22 @@ private fun VodPlayer(
         player.seekTo(target)
         position = target
         lastKey = System.currentTimeMillis()
+        showScrub(target)
     }
 
     fun seekToFraction(fraction: Float) {
         val d = player.duration
         if (d <= 0 || pendingNext != null) return
         val target = (d * fraction.coerceIn(0f, 1f)).toLong().coerceIn(0L, (d - 1000).coerceAtLeast(0L))
+        player.seekTo(target)
+        position = target
+        lastKey = System.currentTimeMillis()
+        showScrub(target)
+    }
+
+    fun skipSegment(seg: PlaybackSegment) {
+        val d = player.duration
+        val target = if (d > 0) seg.endMs.coerceAtMost(d - 1000) else seg.endMs
         player.seekTo(target)
         position = target
         lastKey = System.currentTimeMillis()
@@ -929,7 +1040,10 @@ private fun VodPlayer(
                     isFocusableInTouchMode = false
                 }.also { it.player = player }
             },
-            update = { it.resizeMode = resizeMode },
+            update = {
+                it.resizeMode = resizeMode
+                applySubtitleStyle(it, subtitleStyle)
+            },
             modifier = Modifier.fillMaxSize()
         )
 
@@ -966,7 +1080,14 @@ private fun VodPlayer(
                     modifier = Modifier.focusRequester(seek),
                     onTogglePause = { togglePause() },
                     onSkip = { skip(it) },
-                    onSeekTo = { seekToFraction(it) }
+                    onSeekTo = { seekToFraction(it) },
+                    preview = scrubTarget?.let { at ->
+                        ScrubPreview(
+                            fraction = if (duration > 0) at.toFloat() / duration else 0f,
+                            label = formatPosition(at),
+                            image = scrubImage
+                        )
+                    }
                 )
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Text(formatPosition(position), style = TvType.Caption, color = Tv.Ink2)
@@ -981,6 +1102,14 @@ private fun VodPlayer(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    segmentNow?.let { seg ->
+                        PillButton(
+                            if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits",
+                            { skipSegment(seg) },
+                            icon = TvIcons.Next,
+                            modifier = Modifier.focusRequester(skipFocus)
+                        )
+                    }
                     PillButton(if (playingNow) "Pause" else "Play", { togglePause() }, icon = if (playingNow) TvIcons.Pause else TvIcons.Play)
                     PillButton("Audio and captions", { tracks = true }, icon = TvIcons.Captions)
                     if (nextEpisode != null) {
@@ -998,6 +1127,11 @@ private fun VodPlayer(
                 onAudioLanguage = { TrackMemory.saveAudio(context, player, it) },
                 onCaptions = { enabled, language -> TrackMemory.saveCaptions(context, player, enabled, language) },
                 onClose = { tracks = false },
+                subtitleStyle = subtitleStyle,
+                onSubtitleStyle = {
+                    subtitleStyle = it
+                    vodPrefs.saveSubtitleStyle(it)
+                },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }
@@ -1047,7 +1181,8 @@ private fun SeekBar(
     modifier: Modifier,
     onTogglePause: () -> Unit,
     onSkip: (Long) -> Unit,
-    onSeekTo: (Float) -> Unit
+    onSeekTo: (Float) -> Unit,
+    preview: ScrubPreview? = null
 ) {
     var focused by remember { mutableStateOf(false) }
     val latestSeekTo by rememberUpdatedState(onSeekTo)
@@ -1084,6 +1219,60 @@ private fun SeekBar(
             if (focused) {
                 Box(Modifier.offset(x = w * fraction.coerceIn(0f, 1f) - 7.dp).size(14.dp).clip(CircleShape).background(Color.White))
             }
+            preview?.let { ScrubBubble(it, w) }
         }
     }
+}
+
+/** What the seek bar shows above the point it is about to jump to: a thumbnail when Jellyfin has one, and the time. */
+private class ScrubPreview(val fraction: Float, val label: String, val image: ImageBitmap?)
+
+@Composable
+private fun BoxScope.ScrubBubble(preview: ScrubPreview, barWidth: Dp) {
+    val thumbWidth = 192.dp
+    val x = (barWidth - thumbWidth) * preview.fraction.coerceIn(0f, 1f)
+    Column(
+        Modifier.align(Alignment.CenterStart).offset(x = x, y = (-(108 + 30)).dp).width(thumbWidth),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            Modifier.size(thumbWidth, 108.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xE6101218)),
+            contentAlignment = Alignment.Center
+        ) {
+            preview.image?.let { Image(bitmap = it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(preview.label, style = TvType.Caption, color = Tv.Ink2)
+    }
+}
+
+/**
+ * Applies the viewer's subtitle size and background to the picture's subtitles. Styling inside the
+ * file is turned off, so the viewer's choice is what shows.
+ */
+private fun applySubtitleStyle(view: PlayerView, style: SubtitleStyle) {
+    val sub = view.subtitleView ?: return
+    sub.setApplyEmbeddedStyles(false)
+    sub.setApplyEmbeddedFontSizes(false)
+    sub.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * style.size.scale)
+    sub.setStyle(
+        when (style.look) {
+            SubtitleLook.Outline -> CaptionStyleCompat(
+                android.graphics.Color.WHITE,
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                android.graphics.Color.BLACK,
+                null
+            )
+            SubtitleLook.Box -> CaptionStyleCompat(
+                android.graphics.Color.WHITE,
+                0xCC000000.toInt(),
+                android.graphics.Color.TRANSPARENT,
+                CaptionStyleCompat.EDGE_TYPE_NONE,
+                android.graphics.Color.BLACK,
+                null
+            )
+        }
+    )
 }
