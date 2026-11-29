@@ -77,6 +77,8 @@ data class Settings(
     val jellyfinServer: String = "",
     val jellyfinToken: String = "",
     val jellyfinUserId: String = "",
+    /** How many days back Next Up looks, by when a show was last watched. Zero means no limit. */
+    val jellyfinNextUpDays: Int = 30,
     /** Comma-separated prefixes and category names to hide from the guide and live TV. */
     val hiddenFilters: String = "",
     /** Shows channel names without their country prefix, such as "UK| BBC One" as "BBC One". */

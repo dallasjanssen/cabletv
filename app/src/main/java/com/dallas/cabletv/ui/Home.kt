@@ -221,6 +221,11 @@ fun HomeScreen(
                         items(shelves.continueWatching, key = { it.source + it.id }) { item -> ResumeCard(item, onClick = { onOpenVod(item) }) }
                     }
                 }
+                if (shelves.nextUp.isNotEmpty()) {
+                    shelf("nextup", "Next up") {
+                        items(shelves.nextUp, key = { it.source + it.id }) { item -> ResumeCard(item, onClick = { onOpenVod(item) }) }
+                    }
+                }
                 if (shelves.recent.isNotEmpty()) {
                     shelf("new", "Recently added") {
                         items(shelves.recent.take(30), key = { it.source + it.id }) { item -> PosterCard(item, onClick = { onOpenVod(item) }) }

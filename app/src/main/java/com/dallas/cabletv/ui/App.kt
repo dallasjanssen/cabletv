@@ -48,6 +48,9 @@ import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
+import com.dallas.cabletv.data.PickUpEntry
+import com.dallas.cabletv.data.ProviderNextUp
+import com.dallas.cabletv.data.orderNextUp
 import com.dallas.cabletv.data.ChannelLink
 import com.dallas.cabletv.data.ContinueShare
 import com.dallas.cabletv.data.FavoritesShare
@@ -781,14 +784,14 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (failure != null && series.isFailure) providerError = friendlyError(failure)
         providerLoading = false
     }
-    var jellyfinShelves by remember { mutableStateOf<Pair<List<VodItem>, List<VodItem>>>(emptyList<VodItem>() to emptyList()) }
+    var jellyfinShelves by remember { mutableStateOf(Triple(emptyList<VodItem>(), emptyList<VodItem>(), emptyList<VodItem>())) }
     var jellyfinBrowse by remember { mutableStateOf<Pair<List<VodItem>, List<VodItem>>>(emptyList<VodItem>() to emptyList()) }
     var jellyfinError by remember { mutableStateOf<String?>(null) }
     var jellyfinLoading by remember { mutableStateOf(false) }
-    LaunchedEffect(settings.jellyfinServer, jellyfinToken, jellyfinUserId, shelvesTick) {
+    LaunchedEffect(settings.jellyfinServer, jellyfinToken, jellyfinUserId, settings.jellyfinNextUpDays, shelvesTick) {
         jellyfinError = null
         if (settings.jellyfinServer.isBlank() || jellyfinToken.isBlank() || jellyfinUserId.isBlank()) {
-            jellyfinShelves = emptyList<VodItem>() to emptyList()
+            jellyfinShelves = Triple(emptyList(), emptyList(), emptyList())
             jellyfinBrowse = emptyList<VodItem>() to emptyList()
             return@LaunchedEffect
         }
@@ -797,10 +800,12 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         withContext(Dispatchers.IO) {
             runCatching {
                 val cont = jf.continueWatching()
+                // Next Up is extra. If the server cannot answer it, Home still shows everything else.
+                val nextUp = runCatching { jf.nextUp(cutoffDays = settings.jellyfinNextUpDays) }.getOrDefault(emptyList())
                 val recent = jf.recentlyAdded(40)
                 val movies = runCatching { jf.browse("Movie") }.getOrDefault(emptyList())
                 val shows = runCatching { jf.browse("Series") }.getOrDefault(emptyList())
-                (cont to recent) to (movies to shows)
+                Triple(cont, recent, nextUp) to (movies to shows)
             }
         }
             .onSuccess {
@@ -816,8 +821,16 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val credentials = StreamCredentials(settings.xtreamUser, settings.xtreamPass, jellyfinToken)
     userState.credentials = credentials
     val localResume = remember(userState, shelvesTick, credentials) { userState.continueWatching().map { it.first } }
+    val seriesProgress = remember(userState, shelvesTick) { userState.seriesProgress() }
+    // Next Up for shows watched through the IPTV provider. Their episode lists come from the provider.
+    var providerNext by remember { mutableStateOf<List<PickUpEntry>>(emptyList()) }
+    LaunchedEffect(settings.xtreamServer, settings.xtreamUser, shelvesTick) {
+        providerNext = withContext(Dispatchers.IO) { runCatching { ProviderNextUp.next(context, seriesProgress) }.getOrDefault(emptyList()) }
+        runCatching { ContinueShare.invalidate(context) }
+    }
     val shelves = VodShelves(
         continueWatching = (localResume + jellyfinShelves.first).distinctBy { it.source + ":" + it.id },
+        nextUp = orderNextUp(jellyfinShelves.third, providerNext, seriesProgress),
         recent = jellyfinShelves.second,
         movies = (providerVod.first + jellyfinBrowse.first).distinctBy { it.source + ":" + it.id },
         series = (providerVod.second + jellyfinBrowse.second).distinctBy { it.source + ":" + it.id },
@@ -1455,6 +1468,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     pendingVod = pendingVod,
                     onPendingConsumed = { pendingVod = null },
                     onPlaybackEnded = { shelvesTick++ },
+                    onWatchedChanged = { shelvesTick++ },
                     onLeaveDetail = {
                         val back = vodOrigin
                         vodOrigin = Screen.OnDemand

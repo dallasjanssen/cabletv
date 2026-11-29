@@ -84,6 +84,7 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
 
     /** Remembers where a title was stopped. Near the start or near the end, the position is forgotten. */
     fun saveResume(item: VodItem, positionMs: Long, durationMs: Long) {
+        recordSeriesEpisode(item, positionMs, done = durationMs > 0 && positionMs >= durationMs * 9 / 10)
         val all = resumeObject()
         val key = resumeKey(item)
         if (durationMs <= 0 || positionMs < 30_000L || positionMs > durationMs * 0.95) {
@@ -118,6 +119,61 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
     fun resumePosition(item: VodItem): Long {
         val local = resumeObject().optJSONObject(resumeKey(item))?.optLong("pos") ?: 0L
         return if (local > 0L) local else item.positionMs
+    }
+
+    /** When a title last had its place saved here, in milliseconds since 1970. Zero when it has not. */
+    fun playedAt(item: VodItem): Long = resumeObject().optJSONObject(resumeKey(item))?.optLong("at") ?: 0L
+
+    /**
+     * Each show's most recent episode played in this app, newest first. [SeriesProgress.done] means
+     * it was finished, so the episode after it is the one to pick up.
+     */
+    fun seriesProgress(): List<SeriesProgress> {
+        val all = seriesObject()
+        val out = mutableListOf<SeriesProgress>()
+        val keys = all.keys()
+        while (keys.hasNext()) {
+            val o = all.optJSONObject(keys.next()) ?: continue
+            out += SeriesProgress(
+                source = o.optString("source", "jellyfin"),
+                seriesId = o.optString("seriesId"),
+                episodeId = o.optString("episodeId"),
+                done = o.optBoolean("done"),
+                at = o.optLong("at")
+            )
+        }
+        return out.filter { it.seriesId.isNotBlank() && it.episodeId.isNotBlank() }.sortedByDescending { it.at }
+    }
+
+    /** Remembers the episode a show was last at. Only episodes played well in, or finished, count. */
+    private fun recordSeriesEpisode(item: VodItem, positionMs: Long, done: Boolean) {
+        val seriesId = item.seriesId?.takeIf { it.isNotBlank() } ?: return
+        if (item.type != "Episode") return
+        if (!done && positionMs < 30_000L) return
+        val all = seriesObject()
+        all.put(
+            "${item.source}:$seriesId",
+            JSONObject()
+                .put("source", item.source)
+                .put("seriesId", seriesId)
+                .put("episodeId", item.id)
+                .put("done", done)
+                .put("at", System.currentTimeMillis())
+        )
+        prefs.edit().putString(K_SERIES, all.toString()).apply()
+    }
+
+    private fun seriesObject(): JSONObject = try {
+        JSONObject(prefs.getString(K_SERIES, "{}") ?: "{}")
+    } catch (e: Exception) {
+        JSONObject()
+    }
+
+    /** Forgets the saved place for a title, for when it is marked watched or unwatched. */
+    fun clearResume(item: VodItem) {
+        val all = resumeObject()
+        all.remove(resumeKey(item))
+        prefs.edit().putString(K_RESUME, all.toString()).apply()
     }
 
     /** Titles with a saved position, most recently watched first. */
@@ -215,8 +271,18 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         const val K_FAV = "favorites"
         const val K_RECENT = "recent_channels"
         const val K_RESUME = "resume_points"
+        const val K_SERIES = "series_progress"
         const val K_HIDDEN = "hidden_filters"
         const val K_REMIND = "reminders"
         const val MAX_RECENT = 20
     }
 }
+
+/** The most recent episode played for one show. [source] and [seriesId] name the show. */
+data class SeriesProgress(
+    val source: String,
+    val seriesId: String,
+    val episodeId: String,
+    val done: Boolean,
+    val at: Long
+)

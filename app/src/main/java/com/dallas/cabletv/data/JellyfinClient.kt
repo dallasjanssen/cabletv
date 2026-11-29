@@ -185,6 +185,53 @@ class JellyfinClient(server: String, private val token: String, private val user
     fun reportStopped(itemId: String, positionMs: Long) =
         report("/Sessions/Playing/Stopped", itemId, positionMs, false)
 
+    /**
+     * Next Up: the next unwatched episode of each show, most recently watched first. Shows last
+     * watched before [cutoffDays] ago are left out. Zero means no limit. Episodes that are part
+     * way through are left out, since Continue Watching already has them.
+     */
+    fun nextUp(limit: Int = 12, cutoffDays: Int = 30): List<VodItem> {
+        val cutoff = nextUpCutoff(cutoffDays)?.let { "&NextUpDateCutoff=" + java.net.URLEncoder.encode(it, "UTF-8") }.orEmpty()
+        val items = getJson(
+            "/Shows/NextUp?UserId=$userId&Limit=$limit&EnableResumable=false&EnableRewatching=false" +
+                "&Fields=Overview,Genres$cutoff"
+        ).optJSONArray("Items") ?: JSONArray()
+        return mapItems(items)
+    }
+
+    /** The seek thumbnails for one title, or null when trickplay has not been made for it. */
+    fun trickplay(itemId: String): TrickplayInfo? =
+        parseTrickplay(getJson("/Users/$userId/Items/$itemId?Fields=Trickplay"), itemId)
+
+    /** One tile image of the seek thumbnails as JPEG bytes. Null when the server does not have it. */
+    fun trickplayTile(itemId: String, width: Int, tile: Int): ByteArray? {
+        val req = Request.Builder()
+            .url("$base/Videos/$itemId/Trickplay/$width/$tile.jpg?mediaSourceId=$itemId")
+            .header("Authorization", authHeader())
+            .build()
+        http.newCall(req).execute().use { resp ->
+            if (resp.code == 404) return null
+            if (resp.code == 401) error(EXPIRED)
+            if (!resp.isSuccessful) error("Jellyfin returned HTTP ${resp.code}")
+            return resp.body?.bytes()
+        }
+    }
+
+    /** Intro and outro markers for one title. Empty when the server has none, or is older than 10.10. */
+    fun segments(itemId: String): List<PlaybackSegment> =
+        parseSegments(getJson("/MediaSegments/$itemId?includeSegmentTypes=Intro&includeSegmentTypes=Outro"))
+
+    /** Marks a title watched or unwatched for this user, as the Jellyfin apps do. Unwatched also clears its place. */
+    fun setPlayed(itemId: String, played: Boolean) {
+        val url = "$base/UserPlayedItems/$itemId?userId=$userId"
+        val req = Request.Builder().url(url).header("Authorization", authHeader())
+        val built = if (played) req.post("".toRequestBody()).build() else req.delete().build()
+        http.newCall(built).execute().use { resp ->
+            if (resp.code == 401) error(EXPIRED)
+            if (!resp.isSuccessful) error("Jellyfin returned HTTP ${resp.code}")
+        }
+    }
+
     private fun report(path: String, itemId: String, positionMs: Long, paused: Boolean) {
         val body = JSONObject()
             .put("ItemId", itemId)

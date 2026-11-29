@@ -18,6 +18,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.ui.AspectRatioFrameLayout
+import com.dallas.cabletv.data.SubtitleStyle
 
 /** One choice in the audio and captions panel. */
 private class TrackChoice(val group: Tracks.Group, val index: Int, val label: String, val selected: Boolean)
@@ -55,7 +56,10 @@ fun TrackPanel(
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
     onAudioLanguage: (String?) -> Unit = {},
-    onCaptions: (enabled: Boolean, language: String?) -> Unit = { _, _ -> }
+    onCaptions: (enabled: Boolean, language: String?) -> Unit = { _, _ -> },
+    /** Subtitle size and background. Only movies and shows offer these, so live TV passes null and sees no rows. */
+    subtitleStyle: SubtitleStyle? = null,
+    onSubtitleStyle: ((SubtitleStyle) -> Unit)? = null
 ) {
     BackHandler { onClose() }
     var tick by remember { mutableIntStateOf(0) }
@@ -107,6 +111,19 @@ fun TrackPanel(
             captions.forEach { c -> item { ChoiceRow(c.label, c.selected && !captionsOff) { pick(C.TRACK_TYPE_TEXT, c) } } }
             if (captions.isEmpty()) {
                 item { Text("This stream has no captions.", style = TvType.Small, color = Tv.Ink3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
+            }
+            if (subtitleStyle != null && onSubtitleStyle != null) {
+                item { SectionLabel("Subtitle style", Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp)) }
+                item {
+                    CycleRow("Size", subtitleStyle.size.label) {
+                        onSubtitleStyle(subtitleStyle.copy(size = subtitleStyle.size.next()))
+                    }
+                }
+                item {
+                    CycleRow("Background", subtitleStyle.look.label) {
+                        onSubtitleStyle(subtitleStyle.copy(look = subtitleStyle.look.next()))
+                    }
+                }
             }
             item { SectionLabel("Picture", Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp)) }
             item { ChoiceRow("Fit to screen", resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FIT) { onResize(AspectRatioFrameLayout.RESIZE_MODE_FIT) } }
