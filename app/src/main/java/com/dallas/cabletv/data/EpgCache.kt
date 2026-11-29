@@ -69,6 +69,9 @@ object EpgCache {
     fun open(context: Context) {
         val app = context.applicationContext
         appContext = app
+        // Already open: return without touching the write lock, which a guide download holds for its
+        // whole length. The Lounge home screen's favorites call this on every read.
+        if (store != null) return
         // The copy kept as a file before the database existed is no longer read.
         File(app.cacheDir, "guide/listings.bin").delete()
         synchronized(writeLock) {
