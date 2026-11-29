@@ -111,9 +111,14 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         prefs.edit().putString(K_RESUME, all.toString()).apply()
     }
 
-    /** The saved position for a title, or 0 when there is none. */
-    fun resumePosition(item: VodItem): Long =
-        resumeObject().optJSONObject(resumeKey(item))?.optLong("pos") ?: 0L
+    /**
+     * Where to start a title: the position saved on this device, else the position the source
+     * reports (Jellyfin keeps its own, for titles watched elsewhere). 0 when neither is known.
+     */
+    fun resumePosition(item: VodItem): Long {
+        val local = resumeObject().optJSONObject(resumeKey(item))?.optLong("pos") ?: 0L
+        return if (local > 0L) local else item.positionMs
+    }
 
     /** Titles with a saved position, most recently watched first. */
     fun continueWatching(): List<Pair<VodItem, Long>> {

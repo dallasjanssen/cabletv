@@ -112,6 +112,8 @@ class JellyfinClient(server: String, private val token: String, private val user
                 seriesName = o.str("SeriesName"),
                 runtimeMinutes = (o.optLong("RunTimeTicks", 0L) / 600_000_000L).toInt().takeIf { it > 0 },
                 progress = userData?.optDouble("PlayedPercentage", 0.0)?.takeIf { it > 0.0 }?.let { (it / 100.0).toFloat() },
+                // Jellyfin counts in ticks of 100 nanoseconds; 10,000 ticks make a millisecond.
+                positionMs = (userData?.optLong("PlaybackPositionTicks", 0L) ?: 0L) / 10_000L,
                 category = o.optJSONArray("Genres")?.let { g ->
                     if (g.length() == 0 || g.isNull(0)) null else g.optString(0).takeIf { it.isNotBlank() && it != "null" }
                 }.orEmpty(),
