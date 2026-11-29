@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -210,6 +211,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     var settingsPane by remember { mutableStateOf(SettingsPane.Phone) }
     // The category picked in the guide or the channel list. Both show the same one.
     var channelGroup by remember { mutableStateOf(GROUP_ALL) }
+    // The search text lives here, not on the Search screen, which leaves composition when Live TV opens.
+    var searchQuery by rememberSaveable { mutableStateOf("") }
 
     // ------------------------------------------------------------ Toasts
     var toast by remember { mutableStateOf<String?>(null) }
@@ -1461,6 +1464,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 )
                 Screen.Search -> SearchScreen(
                     nav = nav,
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
                     channels = channels,
                     favorites = favorites,
                     guide = guide,
