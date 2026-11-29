@@ -9,7 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +45,14 @@ private const val TYPED_SYMBOLS = "'-&.+:!?,/"
 /** Pause after typing before results are worked out. */
 private const val TYPING_PAUSE_MS = 250L
 private const val MAX_RESULTS = 30
+private const val MAX_QUERY = 40
+
+/** The search text after one key: a letter or symbol is added, "del" removes the last character, "clear" empties it. */
+internal fun typedQuery(query: String, key: String): String = when (key) {
+    "del" -> query.dropLast(1)
+    "clear" -> ""
+    else -> (query + key).take(MAX_QUERY)
+}
 
 /**
  * Finds channels by name or number, shows that are on now, and movies and shows from the provider
@@ -55,6 +62,8 @@ private const val MAX_RESULTS = 30
 @Composable
 fun SearchScreen(
     nav: NavActions,
+    query: String,
+    onQueryChange: (String) -> Unit,
     channels: List<LiveChannel>,
     favorites: Set<String>,
     guide: GuideData,
@@ -63,7 +72,7 @@ fun SearchScreen(
     onOpenProgramme: (LiveChannel, Program) -> Unit,
     onOpenVod: (VodItem) -> Unit
 ) {
-    var query by rememberSaveable { mutableStateOf("") }
+    // The query is owned by the app, not this screen, so it survives a trip to Live TV and back.
     val firstKey = remember { FocusRequester() }
 
     val xtream = remember(settings) {
@@ -132,13 +141,7 @@ fun SearchScreen(
     val onlinePending = jellyfin != null && q.length >= 2 && onlineFor != q
     val favs = remember(channels, favorites) { channels.filter { it.id in favorites }.distinctBy { it.id } }
 
-    fun type(key: String) {
-        query = when (key) {
-            "del" -> query.dropLast(1)
-            "clear" -> ""
-            else -> (query + key).take(40)
-        }
-    }
+    fun type(key: String) = onQueryChange(typedQuery(query, key))
 
     TabScaffold(Tab.Search, nav, modifier = Modifier.background(Tv.Bg)) { narrow ->
         val side = gutter(narrow)
