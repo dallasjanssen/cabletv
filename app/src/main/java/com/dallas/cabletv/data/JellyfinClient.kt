@@ -127,6 +127,10 @@ class JellyfinClient(server: String, private val token: String, private val user
             ).getJSONArray("Items")
         )
 
+    /** One title by its id, with the fields the details page needs. */
+    fun item(id: String): VodItem? =
+        mapItems(JSONArray().put(getJson("/Users/$userId/Items/$id?Fields=Overview,Genres"))).firstOrNull()
+
     fun continueWatching(limit: Int = 20): List<VodItem> =
         mapItems(
             getJson("/Users/$userId/Items/Resume?Limit=$limit&MediaTypes=Video&Fields=Overview,Genres")
