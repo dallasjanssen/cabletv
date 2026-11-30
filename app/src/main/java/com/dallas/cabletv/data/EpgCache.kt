@@ -477,7 +477,7 @@ object EpgCache {
         // Shift once, then pick now and next. Doing it the other way round would name a show
         // that the grid, which uses the same shifted times, does not have under the now line.
         val list = shown(chosen.rows)
-        val current = list.firstOrNull { now >= it.start && now < it.end }
+        val current = onAir(list, now)
         val next = list.firstOrNull { it.start > now }
         if (current == null && next == null) return null
         return NowNext(
@@ -494,9 +494,10 @@ object EpgCache {
     /**
      * The only shift applied to listings read from the database. [schedule] and [nowNext] both use it,
      * so the grid and now/next cannot move a programme by different amounts. An offset of 0 returns
-     * the same list. Overlaps are resolved first, so the grid and now/next name the same show.
+     * the same list. Times are not trimmed here: the programmes returned are the listed ones, so Record and
+     * Replay get the full show. Overlaps are resolved only where the programme on air is picked (see [onAir]).
      */
-    private fun shown(rows: List<Program>): List<Program> = applyGuideOffset(withoutOverlaps(rows), guideOffsetMinutes())
+    private fun shown(rows: List<Program>): List<Program> = applyGuideOffset(rows, guideOffsetMinutes())
 
     /** Listings from outside the database, such as the provider's short now-and-next, use the same shift. */
     fun forDisplay(programs: List<Program>): List<Program> = shown(programs)
@@ -755,6 +756,17 @@ internal fun buildEpgAliases(ids: Set<String>, names: List<Pair<String, String>>
     ids.forEach { add(it, it) }
     names.forEach { (name, id) -> add(name, id) }
     return aliases
+}
+
+/**
+ * The programme on air at [now], with its listed times. When listings overlap, the show the grid draws under now
+ * wins (see [withoutOverlaps]). A show nested inside a longer one that is still airing falls back to the longer show,
+ * so now and next never go blank during it.
+ */
+internal fun onAir(programs: List<Program>, now: Long): Program? {
+    val drawn = withoutOverlaps(programs).firstOrNull { now >= it.start && now < it.end }
+    if (drawn != null) return programs.first { it.start == drawn.start && it.end > it.start }
+    return programs.firstOrNull { now >= it.start && now < it.end }
 }
 
 /**

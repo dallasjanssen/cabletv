@@ -1,5 +1,6 @@
 package com.dallas.cabletv.data
 
+import com.dallas.cabletv.ui.guideCells
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -19,11 +20,30 @@ class EpgOverlapTest {
     }
 
     @Test
-    fun nowAndNextAgreeWithTheGridOnAnOverlap() {
-        val list = withoutOverlaps(listOf(Program("Miles", 0L, 2 * hour), Program("Secret", 2 * min, 2 * hour)))
-        // At 1 hour in, the show on is the later-starting one, which is the cell the grid draws there.
-        val onAir = list.first { hour >= it.start && hour < it.end }
-        assertEquals("Secret", onAir.title)
+    fun onAirPicksTheShowTheGridDrawsAndKeepsItsListedTimes() {
+        val miles = Program("Miles", 0L, 2 * hour)
+        val secret = Program("Secret", 2 * min, 2 * hour)
+        // At 1 hour in, the grid draws Secret under now. Record and Replay must still get the full listing.
+        assertEquals(secret, onAir(listOf(miles, secret), hour))
+        assertEquals(2 * hour, onAir(listOf(miles, secret), hour)!!.end)
+    }
+
+    @Test
+    fun aNestedShowFallsBackToTheLongerShowWhileItAirs() {
+        val film = Program("Film", 0L, 5 * hour)
+        val early = Program("Early", hour, 2 * hour)
+        // After the nested show has ended, the film is still on and is what now and next must name.
+        assertEquals(film, onAir(listOf(film, early), 3 * hour))
+        assertEquals(early, onAir(listOf(film, early), hour + 30 * min))
+    }
+
+    @Test
+    fun gridCellsKeepTheListedProgrammeForRecordAndReplay() {
+        val film = Program("Film", 0L, 5 * hour)
+        val early = Program("Early", hour, 2 * hour)
+        val cells = guideCells(listOf(film, early))
+        assertEquals(5 * hour, cells[0].program.end)
+        assertEquals(2 * hour, cells[1].program.end)
     }
 
     @Test

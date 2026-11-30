@@ -11,7 +11,6 @@ import com.dallas.cabletv.data.NowNext
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.StalkerClient
 import com.dallas.cabletv.data.XtreamClient
-import com.dallas.cabletv.data.withoutOverlaps
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -162,8 +161,7 @@ class GuideData(private val scope: CoroutineScope) {
         val nn = shortListing(ch) ?: return full
         val extra = listOfNotNull(nn.now, nn.next).filter { p -> p.end > p.start && full.none { it.start == p.start } }
         if (extra.isEmpty()) return full
-        // Same overlap rule as the database listings, so the grid still shows one show at each time.
-        return withoutOverlaps(full + extra)
+        return (full + extra).sortedBy { it.start }
     }
 
     /**
