@@ -62,6 +62,8 @@ private data class GuideFocus(val row: Int, val start: Long?)
 
 /** Stands in for a channel with no guide data, so every row still has one cell to land on. */
 private val NO_INFO = Program("No guide information", 0L, Long.MAX_VALUE / 4)
+/** Rows whose cells are kept while the guide is open. Larger than a screen, so scrolling does not rebuild them. */
+private const val CELL_CACHE_LIMIT = 400
 
 /** The menu OK opens on a programme: a reminder or recording for a later show, or live or from the start for the show on now. */
 private data class ProgramChoice(val channel: LiveChannel, val program: Program, val onNow: Boolean)
@@ -154,7 +156,16 @@ fun GuideScreen(
     // Null while the row's listings are read in the background. Its cells stay empty until they arrive.
     fun programsOf(ch: LiveChannel): List<Program>? =
         guide.scheduleForRow(ch)?.filter { it.end > it.start }?.ifEmpty { listOf(NO_INFO) }
-    fun cellsOf(ch: LiveChannel): List<GuideCell> = programsOf(ch)?.let { guideCells(it) }.orEmpty()
+    // A row keeps its cells while its listings are the same list. Compose then skips the rows a focus move does not change.
+    val cellCache = remember { HashMap<String, Pair<List<Program>, List<GuideCell>>>() }
+    fun cellsOf(ch: LiveChannel): List<GuideCell> {
+        val raw = guide.scheduleForRow(ch) ?: return emptyList()
+        cellCache[ch.id]?.let { (source, cells) -> if (source === raw) return cells }
+        val cells = guideCells(raw.filter { it.end > it.start }.ifEmpty { listOf(NO_INFO) })
+        if (cellCache.size > CELL_CACHE_LIMIT) cellCache.clear()
+        cellCache[ch.id] = raw to cells
+        return cells
+    }
 
     val now = rememberNow(30_000L)
     // Half hours on the local clock, so a zone 45 minutes off the hour still reads :00 and :30.
