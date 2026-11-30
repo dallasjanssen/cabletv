@@ -50,6 +50,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.liveMediaItem
 import com.dallas.cabletv.data.ConnectionGate
 import com.dallas.cabletv.data.DebugLog
@@ -1360,7 +1361,7 @@ private fun OptionsBar(
                         Text(channel.name, style = TvType.Headline.copy(fontSize = 24.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
-                        if (isFavorite) "★ Favorite" else channel.group,
+                        if (isFavorite) "★ Favorite" else cleanDisplayName(channel.group),
                         style = TvType.SmallStrong,
                         color = if (isFavorite) Tv.Accent else Tv.Ink3,
                         maxLines = 1
@@ -1581,7 +1582,7 @@ private fun ReplayPanel(channel: LiveChannel, now: Program?, onPick: (Program) -
     val past by produceState<List<Program>>(emptyList(), channel.id, channel.archiveDays) {
         val day = 24L * 3_600_000L
         val days = if (channel.archiveDays > 0) channel.archiveDays.coerceAtMost(2) else 2
-        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.name) }
+        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.providerName) }
     }
     val items = listOfNotNull(now) + past
     val first = remember { FocusRequester() }

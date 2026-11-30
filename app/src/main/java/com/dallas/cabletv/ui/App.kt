@@ -254,8 +254,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     var pinPurpose by remember { mutableStateOf(PinPurpose.NONE) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var afterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val channels = remember(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions) {
-        presentedChannels(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions)
+    val channels = remember(loadedChannels, hiddenTerms, playerOptions) {
+        presentedChannels(loadedChannels, hiddenTerms, playerOptions)
     }
     var channelsLoading by remember { mutableStateOf(false) }
     var channelError by remember { mutableStateOf<String?>(null) }
@@ -508,7 +508,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     // True when a channel needs the PIN and it has not been entered yet.
     fun lockedNow(ch: LiveChannel): Boolean {
-        val byGroup = isLocked(ch.name, ch.group, settings.lockedTerms, pinSet)
+        val byGroup = isLocked(ch.providerName, ch.group, settings.lockedTerms, pinSet)
         val byChannel = pinSet && ch.id in playerOptions.blockedIds
         if (!byGroup && !byChannel) return false
         if (contentUnlocked && playerOptions.pinGrace == PIN_GRACE_NONE) return false

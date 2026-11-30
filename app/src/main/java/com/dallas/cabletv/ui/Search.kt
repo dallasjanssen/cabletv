@@ -301,7 +301,7 @@ private fun buildChannelIndex(channels: List<LiveChannel>): ChannelIndex {
     val now = System.currentTimeMillis()
     val byKey = HashMap<String, MutableList<LiveChannel>>()
     for (ch in channels) {
-        val key = EpgCache.scheduleKey(ch.epgId, ch.name, now) ?: continue
+        val key = EpgCache.scheduleKey(ch.epgId, ch.providerName, now) ?: continue
         byKey.getOrPut(key) { mutableListOf() }.add(ch)
     }
     return ChannelIndex(channels, channels.map { foldForSearch(it.name) }, byKey)

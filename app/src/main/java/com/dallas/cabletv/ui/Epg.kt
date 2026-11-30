@@ -118,7 +118,7 @@ class GuideData(private val scope: CoroutineScope) {
      * The database is read on a background thread, so this is a suspend function and is called from a coroutine.
      */
     suspend fun peekNow(ch: LiveChannel): Program? {
-        val fromGuide = withContext(Dispatchers.IO) { EpgCache.nowNext(ch.epgId, ch.name) }
+        val fromGuide = withContext(Dispatchers.IO) { EpgCache.nowNext(ch.epgId, ch.providerName) }
         fromGuide?.now?.let { return it }
         val raw = short[ch.id]?.second?.now ?: return null
         // The short listing is not in the guide database, so it is shifted on the way out. The database
@@ -132,7 +132,7 @@ class GuideData(private val scope: CoroutineScope) {
      */
     fun schedule(ch: LiveChannel, withDesc: Boolean = false): List<Program> {
         @Suppress("UNUSED_VARIABLE") val v = version
-        return withShortListing(ch, EpgCache.schedule(ch.epgId, ch.name, withDesc))
+        return withShortListing(ch, EpgCache.schedule(ch.epgId, ch.providerName, withDesc))
     }
 
     /**
@@ -142,14 +142,14 @@ class GuideData(private val scope: CoroutineScope) {
     fun scheduleForRow(ch: LiveChannel): List<Program>? {
         @Suppress("UNUSED_VARIABLE") val v = version
         @Suppress("UNUSED_VARIABLE") val w = warmed
-        val key = ch.epgId to ch.name
-        val full = EpgCache.peekSchedule(ch.epgId, ch.name)
+        val key = ch.epgId to ch.providerName
+        val full = EpgCache.peekSchedule(ch.epgId, ch.providerName)
             ?: lastSchedule[key]
             ?: run {
                 requestWarm(ch)
                 return null
             }
-        if (EpgCache.peekSchedule(ch.epgId, ch.name) == null) requestWarm(ch)
+        if (EpgCache.peekSchedule(ch.epgId, ch.providerName) == null) requestWarm(ch)
         return withShortListing(ch, full)
     }
 
@@ -169,18 +169,18 @@ class GuideData(private val scope: CoroutineScope) {
      * answer is used until the new one lands, so a row does not blank when the minute changes.
      */
     private fun guideNowNext(ch: LiveChannel): EpgCache.Loaded<NowNext?>? {
-        val loaded = EpgCache.peekNowNext(ch.epgId, ch.name)
+        val loaded = EpgCache.peekNowNext(ch.epgId, ch.providerName)
         if (loaded != null) return loaded
         requestWarm(ch)
-        val key = ch.epgId to ch.name
+        val key = ch.epgId to ch.providerName
         return if (key in lastNow) EpgCache.Loaded(lastNow[key]) else null
     }
 
     /** Queues a background read for a row's channel when the guide has not been read for it in this minute. */
     private fun requestWarm(ch: LiveChannel) {
-        val key = ch.epgId to ch.name
-        if (EpgCache.peekNowNext(ch.epgId, ch.name) == null) pendingNow += key
-        if (EpgCache.peekSchedule(ch.epgId, ch.name) == null) pendingSchedule += key
+        val key = ch.epgId to ch.providerName
+        if (EpgCache.peekNowNext(ch.epgId, ch.providerName) == null) pendingNow += key
+        if (EpgCache.peekSchedule(ch.epgId, ch.providerName) == null) pendingSchedule += key
         if (pendingNow.isEmpty() && pendingSchedule.isEmpty()) return
         if (warmJob?.isActive == true) return
         warmJob = scope.launch { drainWarm() }

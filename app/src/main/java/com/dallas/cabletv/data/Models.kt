@@ -19,7 +19,12 @@ data class LiveChannel(
     /** Playlist catch-up template, when the channel has one. */
     val catchupSource: String? = null,
     /** Where the channel was loaded from: xtream, playlist, or stalker. */
-    val origin: String = "xtream"
+    val origin: String = "xtream",
+    /**
+     * The name the provider sent. Guide matching, locks and channel links use it. [name] is the
+     * cleaned display name, which only the screens show.
+     */
+    val providerName: String = name
 )
 
 data class Program(

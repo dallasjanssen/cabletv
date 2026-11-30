@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.BUFFER_AUTO
 import com.dallas.cabletv.data.BUFFER_LARGE
 import com.dallas.cabletv.data.BUFFER_MEDIUM
@@ -397,7 +398,7 @@ internal fun ChannelEditor(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-        Text(channel.group.ifBlank { "No group" }, style = TvType.Small, color = Tv.Ink2)
+        Text(cleanDisplayName(channel.group).ifBlank { "No group" }, style = TvType.Small, color = Tv.Ink2)
         SwitchRow("Hide this channel", "It leaves the list and the guide", channel.id in options.hiddenIds) {
             editor.update { it.copy(hiddenChannelIds = toggleCsvId(it.hiddenChannelIds, channel.id)) }
         }

@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.VodItem
@@ -127,7 +128,7 @@ fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(item.name, style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(cleanDisplayName(item.name), style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(vodSubtitle(item), style = TvType.Caption, color = Tv.Ink3, maxLines = 1)
     }
 }
@@ -163,7 +164,7 @@ fun ResumeCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
             )
         }
         Spacer(Modifier.height(8.dp))
-        Text(item.seriesName ?: item.name, style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(cleanDisplayName(item.seriesName ?: item.name), style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(resumeSubtitle(item), style = TvType.Caption, color = Tv.Ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }

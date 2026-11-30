@@ -128,7 +128,7 @@ class XtreamClient(server: String, user: String, pass: String) {
             val id = o.str("stream_id") ?: ""
             VodItem(
                 id = id,
-                name = o.str("name") ?: "",
+                name = cleanDisplayName(o.str("name") ?: ""),
                 year = null,
                 overview = null,
                 posterUrl = o.str("stream_icon") ?: "",
@@ -152,7 +152,7 @@ class XtreamClient(server: String, user: String, pass: String) {
         val movieData = json.optJSONObject("movie_data")
         VodItem(
             id = streamId,
-            name = info.str("name") ?: "",
+            name = cleanDisplayName(info.str("name") ?: ""),
             year = info.str("releasedate")?.take(4)?.toIntOrNull() ?: info.str("year")?.toIntOrNull(),
             overview = info.str("plot") ?: info.str("description"),
             posterUrl = info.str("movie_image") ?: "",
@@ -175,7 +175,7 @@ class XtreamClient(server: String, user: String, pass: String) {
             val o = arr.getJSONObject(i)
             VodItem(
                 id = o.str("series_id") ?: "",
-                name = o.str("name") ?: "",
+                name = cleanDisplayName(o.str("name") ?: ""),
                 year = o.str("releaseDate")?.take(4)?.toIntOrNull(),
                 overview = o.str("plot"),
                 posterUrl = o.str("cover") ?: "",
@@ -213,7 +213,7 @@ class XtreamClient(server: String, user: String, pass: String) {
             val epInfo = e.optJSONObject("info")
             val item = VodItem(
                 id = id,
-                name = e.str("title") ?: "Episode $number",
+                name = cleanDisplayName(e.str("title") ?: "Episode $number"),
                 year = null,
                 overview = epInfo?.str("plot"),
                 posterUrl = epInfo?.str("movie_image") ?: "",
@@ -226,7 +226,7 @@ class XtreamClient(server: String, user: String, pass: String) {
                 source = "xtream",
                 season = season,
                 episode = number,
-                seriesName = showName,
+                seriesName = showName?.let(::cleanDisplayName),
                 runtimeMinutes = epInfo?.optInt("duration_secs", 0)?.takeIf { it > 0 }?.let { it / 60 },
                 seriesId = seriesId
             )

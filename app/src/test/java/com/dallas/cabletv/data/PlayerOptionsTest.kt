@@ -33,8 +33,8 @@ class PlayerOptionsTest {
 
     @Test
     fun tidyNameStripsCountryThenExtraAffixes() {
-        assertEquals("BBC One", tidyChannelName("UK| BBC One | HD", stripCountry = true, prefixes = "", suffixes = "| HD"))
-        assertEquals("News", tidyChannelName("US: News", stripCountry = false, prefixes = "US:", suffixes = ""))
+        assertEquals("BBC One", tidyChannelName("UK| BBC One | HD", prefixes = "", suffixes = "| HD"))
+        assertEquals("News", tidyChannelName("US: News", prefixes = "US:", suffixes = ""))
     }
 
     @Test

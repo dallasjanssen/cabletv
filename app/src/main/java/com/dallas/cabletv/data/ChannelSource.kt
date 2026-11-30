@@ -159,14 +159,13 @@ fun countryPrefixOf(name: String): String? =
 fun presentedChannels(
     channels: List<LiveChannel>,
     hiddenTerms: List<String>,
-    stripPrefixes: Boolean,
     options: PlayerOptions
 ): List<LiveChannel> {
     val renamed = channels
         .distinctBy { it.id }
         .filterNot { isHidden(it, hiddenTerms) || it.id in options.hiddenIds }
         .map { ch ->
-            val name = tidyChannelName(ch.name, stripPrefixes, options.namePrefixes, options.nameSuffixes)
+            val name = tidyChannelName(ch.name, options.namePrefixes, options.nameSuffixes)
             val epgId = options.epgIdFor(ch.id, ch.epgId)
             if (name == ch.name && epgId == ch.epgId) ch else ch.copy(name = name, epgId = epgId)
         }

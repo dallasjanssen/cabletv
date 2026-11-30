@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.VodItem
 
@@ -126,7 +127,7 @@ fun HomeScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     LivePill()
                                     Spacer(Modifier.width(9.dp))
-                                    Text("Channel ${current.number} · ${current.group}", style = TvType.SmallStrong, color = Tv.Ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Channel ${current.number} · ${cleanDisplayName(current.group)}", style = TvType.SmallStrong, color = Tv.Ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Spacer(Modifier.height(7.dp))
                                 Text(current.name, style = TvType.Hero, maxLines = 1, overflow = TextOverflow.Ellipsis)
