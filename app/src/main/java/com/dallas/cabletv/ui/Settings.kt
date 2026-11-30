@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.HomeAssistantReporter
+import com.dallas.cabletv.data.displayHost
+import com.dallas.cabletv.data.maskedLogin
 import com.dallas.cabletv.data.friendlyError
 import com.dallas.cabletv.data.isWebhookUrl
 import com.dallas.cabletv.data.normalizeWebhookUrl
@@ -775,12 +777,12 @@ private fun LivePane(
     }
     Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Server", drafts.xs, placeholder = "http://example.com:8080") { drafts.xs = it }
-        SettingsField("Username", drafts.xu) { drafts.xu = it }
+        SettingsField("Server", drafts.xs, placeholder = "http://example.com:8080", display = ::displayHost) { drafts.xs = it }
+        SettingsField("Username", drafts.xu, display = ::maskedLogin) { drafts.xu = it }
         SettingsField("Password", drafts.xp, secret = true) { drafts.xp = it }
-        SettingsField("Playlist link", drafts.m3u, placeholder = "Optional, kept alongside a login") { drafts.m3u = it }
-        SettingsField("Guide URL", drafts.epg, placeholder = "https://example.com/epg.xml") { drafts.epg = it }
-        SettingsField("Stalker portal", drafts.su, placeholder = "http://portal.example/stalker_portal") { drafts.su = it }
+        SettingsField("Playlist link", drafts.m3u, placeholder = "Optional, kept alongside a login", display = ::displayHost) { drafts.m3u = it }
+        SettingsField("Guide URL", drafts.epg, placeholder = "https://example.com/epg.xml", display = ::displayHost) { drafts.epg = it }
+        SettingsField("Stalker portal", drafts.su, placeholder = "http://portal.example/stalker_portal", display = ::displayHost) { drafts.su = it }
         SettingsField("MAC address", drafts.sm, placeholder = "00:1A:79:00:00:00") { drafts.sm = it }
     }
     if (settings.subscriptionExpiryMs > 0L && settings.hasXtream) {
@@ -824,8 +826,8 @@ private fun LibraryPane(
     if (signedIn) StatusChip("Signed in to Jellyfin", ok = true) else StatusChip("Jellyfin is not set up", ok = false)
     Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Jellyfin server", drafts.js, placeholder = "http://192.168.1.20:8096") { drafts.js = it }
-        SettingsField("Username", drafts.ju, placeholder = if (signedIn) "Only to sign in again" else "") { drafts.ju = it }
+        SettingsField("Jellyfin server", drafts.js, placeholder = "http://192.168.1.20:8096", display = ::displayHost) { drafts.js = it }
+        SettingsField("Username", drafts.ju, placeholder = if (signedIn) "Only to sign in again" else "", display = ::maskedLogin) { drafts.ju = it }
         SettingsField("Password", drafts.jp, secret = true, placeholder = "Used once, never stored") { drafts.jp = it }
     }
     Spacer(Modifier.height(14.dp))
@@ -1203,7 +1205,7 @@ private fun BackupPane(
     Spacer(Modifier.height(14.dp))
     SettingsNote("Paste a link that starts with http:// or https://. The backup is downloaded and restored here.")
     Spacer(Modifier.height(8.dp))
-    SettingsField("Backup link", link, placeholder = "https://example.com/backup.json") { link = it }
+    SettingsField("Backup link", link, placeholder = "https://example.com/backup.json", display = ::displayHost) { link = it }
     Spacer(Modifier.height(10.dp))
     PillButton(if (busy) "Working" else "Restore from link", { onRestoreLink(link) }, icon = TvIcons.Download, enabled = !busy)
     Message(message)
@@ -1378,7 +1380,7 @@ private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Setti
     )
     StatusChip(if (connected) "Telling Home Assistant what is playing" else "Not set up", ok = connected)
     Spacer(Modifier.height(12.dp))
-    SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...") { drafts.ha = it }
+    SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...", display = ::displayHost) { drafts.ha = it }
     Spacer(Modifier.height(14.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton("Save", { save() }, icon = TvIcons.Check)
@@ -1532,6 +1534,8 @@ fun SettingsField(
     value: String,
     secret: Boolean = false,
     placeholder: String = "",
+    /** How the row shows the value when it is not being edited. Editing always shows the full value. */
+    display: ((String) -> String)? = null,
     onEditingFinished: (() -> Unit)? = null,
     onChange: (String) -> Unit
 ) {
@@ -1586,6 +1590,7 @@ fun SettingsField(
                     when {
                         value.isEmpty() -> placeholder.ifEmpty { "Not set" }
                         secret -> "•".repeat(value.length.coerceAtMost(16))
+                        display != null -> display(value)
                         else -> value
                     },
                     style = if (value.isEmpty()) TvType.Small else TvType.BodyStrong,
