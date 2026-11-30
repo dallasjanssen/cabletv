@@ -514,6 +514,7 @@ fun LiveTvScreen(
     canReplay: Boolean,
     replaying: Boolean,
     onTune: (Int) -> Unit,
+    onPreview: (String?) -> Unit,
     onStep: (Int) -> Unit,
     onToggleFavorite: (LiveChannel) -> Unit,
     onReplay: (LiveChannel, Program) -> Unit,
@@ -554,6 +555,15 @@ fun LiveTvScreen(
     val emptyAction = remember { FocusRequester() }
     // With no channels to show, Try again and Settings take the remote instead of the screen.
     val emptyActions = channels.isEmpty() && !loading
+
+    // The channel the list highlights plays as a preview. OK keeps it. Any other way out of the list
+    // (Back, Right, the timeout, a key that changes panel) returns to the channel that was playing.
+    LaunchedEffect(panel) {
+        if (panel != LivePanel.Channels) onPreview(null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPreview(null) }
+    }
 
     fun close() {
         panel = LivePanel.None
@@ -1150,6 +1160,10 @@ fun LiveTvScreen(
                     close()
                     tune(it)
                 },
+                onHighlight = { i ->
+                    // The current channel needs no preview, so the picture stays on it.
+                    onPreview(channels.getOrNull(i)?.id?.takeIf { it != current?.id })
+                },
                 onClose = { close() }
             )
         }
@@ -1430,9 +1444,9 @@ private fun OptionsBar(
 }
 
 /**
- * The channel list over the left of the picture. The highlight moves without changing channel until
- * OK. The category at the top is shared with the guide. Left, or OK on the category, opens the list of
- * categories beside it.
+ * The channel list over the left of the picture. The highlighted channel plays as a preview through
+ * [onHighlight]. OK keeps it, and Back returns to the channel that was playing. The category at the top
+ * is shared with the guide. Left, or OK on the category, opens the list of categories beside it.
  */
 @Composable
 private fun ChannelListPanel(
@@ -1444,6 +1458,7 @@ private fun ChannelListPanel(
     group: String,
     onGroupChange: (String) -> Unit,
     onPick: (Int) -> Unit,
+    onHighlight: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     var picking by remember { mutableStateOf(false) }
@@ -1538,7 +1553,8 @@ private fun ChannelListPanel(
                             Focusable(
                                 onClick = { onPick(i) },
                                 modifier = (if (pos == startPos) Modifier.focusRequester(start) else Modifier).fillMaxWidth(),
-                                shape = RoundedCornerShape(9.dp)
+                                shape = RoundedCornerShape(9.dp),
+                                onFocus = { focused -> if (focused) onHighlight(i) }
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(

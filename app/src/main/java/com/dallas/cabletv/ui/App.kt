@@ -265,6 +265,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // The channel watched before the current one, and the current one once it has been on a moment.
     var priorChannelId by remember { mutableStateOf<String?>(null) }
     var watchedId by remember { mutableStateOf<String?>(null) }
+    // The channel the open channel list highlights. It plays as a preview until OK keeps it or the list closes.
+    var previewId by remember { mutableStateOf<String?>(null) }
 
     val xtream = remember(settings.xtreamServer, settings.xtreamUser, settings.xtreamPass) {
         if (settings.hasXtream) XtreamClient(settings.xtreamServer, settings.xtreamUser, settings.xtreamPass) else null
@@ -409,6 +411,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val index = if (chosen) foundIndex else seenIndex[0].coerceIn(0, (channels.size - 1).coerceAtLeast(0))
     SideEffect { if (foundIndex >= 0) seenIndex[0] = foundIndex }
     val current = channels.getOrNull(index)
+    // The picture: the highlighted channel while the list previews one, otherwise the channel chosen.
+    // The chosen channel alone still drives recents, the last channel and the watched logic.
+    val shownChannel = previewId?.let { id -> channels.firstOrNull { it.id == id } } ?: current
     val currentId by rememberUpdatedState(current?.id)
 
     // A channel counts as watched after about a second and a half, like a cable box, so Last
@@ -500,7 +505,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // The show being replayed, so Google Home and Home Assistant name it. Only read while a replay plays.
     var replayProgram by remember { mutableStateOf<Program?>(null) }
     // A replay belongs to its channel. If the list moves to another channel, the replay is dropped.
-    val replay = replayUrl?.takeIf { replayChannelId == current?.id }
+    // A preview of another channel plays live, so the replay waits until the list closes.
+    val replay = replayUrl?.takeIf { replayChannelId == current?.id && previewId == null }
     var previewBounds by remember { mutableStateOf<Rect?>(null) }
     // The channel keeps playing behind Home and in the guide's preview. Elsewhere it stops, so a
     // provider that allows one stream at a time can play movies.
@@ -533,18 +539,19 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     }
 
     // A locked channel does not play. Live TV says so and OK asks for the PIN; other screens stay as they are.
-    val channelLocked = current != null && lockedNow(current)
-    val playUrl = if (channelLocked) null else replay ?: current?.streamUrl
+    val channelLocked = shownChannel != null && lockedNow(shownChannel)
+    val playUrl = if (channelLocked) null else replay ?: shownChannel?.streamUrl
     // The Stalker channel whose failure was already announced, so retries do not repeat the toast.
     var stalkerToastFor by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(playUrl, liveActive, foreground, current?.origin, live.reloadRequests) {
+    LaunchedEffect(playUrl, liveActive, foreground, shownChannel?.origin, live.reloadRequests) {
         if (!liveActive || !foreground || playUrl == null) {
             live.stop()
             return@LaunchedEffect
         }
-        // A short wait means holding a key only loads the channel you stop on.
+        // A short wait means holding a key only loads the channel you stop on. Moving through the
+        // channel list restarts this wait, so only the channel the highlight rests on is loaded.
         delay(playerOptions.zapDelayMs.coerceIn(0, 5_000).toLong())
-        val ch = current
+        val ch = shownChannel
         if (replay == null && ch?.origin == "stalker") {
             // The portal gives each channel a fresh address. The old channel stops meanwhile, so it
             // never plays under this channel's name.
@@ -598,6 +605,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     fun applyTune(ch: LiveChannel) {
         currentChannelId = ch.id
+        previewId = null
         replayUrl = null
     }
 
@@ -643,9 +651,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         nowPlaying.onNext = { stepChannel(1) }
         nowPlaying.onPrevious = { stepChannel(-1) }
     }
-    val showingLive = liveActive && foreground && playUrl != null && current != null
-    LaunchedEffect(showingLive, current?.id, replay, live.playing) {
-        val ch = current?.takeIf { showingLive }
+    val showingLive = liveActive && foreground && playUrl != null && shownChannel != null
+    LaunchedEffect(showingLive, shownChannel?.id, replay, live.playing) {
+        val ch = shownChannel?.takeIf { showingLive }
         if (ch == null) {
             nowPlaying.show(null)
             HomeAssistantReporter.clear("live")
@@ -1367,6 +1375,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     onRecord = { ch, program -> record(ch, program) },
                     replaying = replay != null,
                     onTune = { i -> channels.getOrNull(i)?.let { tuneTo(it) } },
+                    onPreview = { id -> previewId = id },
                     onStep = { stepChannel(it) },
                     onToggleFavorite = toggleFavorite,
                     onReplay = { ch, p -> startReplay(ch, p) },
