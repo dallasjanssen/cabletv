@@ -120,3 +120,24 @@ fun isLocked(name: String, group: String, terms: List<String>, pinSet: Boolean):
         LiveChannel(id = "", number = 0, name = name, logo = null, group = group, streamUrl = "", epgId = null),
         terms
     )
+
+/**
+ * A movie or show category that marks adult titles, such as "Adult" or "XXX". The providers and
+ * Jellyfin give no rating field, so the category name is the flag.
+ */
+fun isAdultCategory(category: String): Boolean {
+    val c = category.lowercase()
+    return "adult" in c || "xxx" in c
+}
+
+/**
+ * True when a title's artwork is blurred: a PIN is set, it has not been entered this session, and
+ * the title is flagged. Flagged means its category is adult, or its name, category or show name
+ * matches a parental lock term (the same rule that asks for the PIN before it plays).
+ */
+fun isArtBlurred(item: VodItem, terms: List<String>, pinSet: Boolean, unlocked: Boolean): Boolean {
+    if (!pinSet || unlocked) return false
+    if (isAdultCategory(item.category)) return true
+    return isLocked(item.name, item.category, terms, pinSet) ||
+        item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
+}
