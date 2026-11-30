@@ -64,6 +64,8 @@ import com.dallas.cabletv.data.XtreamClient
 import com.dallas.cabletv.data.companion.server.PairedPhone
 import com.dallas.cabletv.data.ChannelFilter
 import com.dallas.cabletv.data.Recording
+import com.dallas.cabletv.data.ScheduledRecording
+import com.dallas.cabletv.data.notStartedYet
 import com.dallas.cabletv.data.channelFilters
 import com.dallas.cabletv.data.channelMatches
 import com.dallas.cabletv.data.normalizeStalkerMac
@@ -1234,7 +1236,11 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
     val player = rememberPlayerOptionsEditor()
     // A damaged recordings file must not take the pane down with it.
     fun load(): List<Recording> = runCatching { RecordingStore(context.filesDir).list() }.getOrDefault(emptyList())
+    fun loadScheduled(): List<ScheduledRecording> = runCatching {
+        notStartedYet(RecordingStore(context.filesDir).schedule(), System.currentTimeMillis())
+    }.getOrDefault(emptyList())
     var items by remember { mutableStateOf(load()) }
+    var scheduled by remember { mutableStateOf(loadScheduled()) }
     var recordingNow by remember { mutableStateOf(RecordingService.isBusy()) }
     var recordingTitle by remember { mutableStateOf(if (recordingNow) RecordingService.currentTitle() else null) }
     var stopFocused by remember { mutableStateOf(false) }
@@ -1244,11 +1250,14 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
         while (true) {
             val busy = RecordingService.isBusy()
             recordingTitle = if (busy) RecordingService.currentTitle() else null
+            // A scheduled recording leaves this list once its start has passed, so the list is read each tick.
+            scheduled = loadScheduled()
             if (recordingNow && !busy) {
                 // It just finished, so its file is in the list now. The Stop button goes away.
                 val hadFocus = stopFocused
                 recordingNow = false
                 items = load()
+                scheduled = loadScheduled()
                 if (hadFocus) {
                     withFrameNanos { }
                     if (runCatching { firstDelete.requestFocus() }.isFailure) runCatching { fallbackFocus.requestFocus() }
@@ -1293,8 +1302,27 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
             player.update { it.copy(reminderWakesDevice = !it.reminderWakesDevice) }
         }
     }
+    // Scheduled recordings that have not started. Each can be cancelled here before it starts.
+    if (scheduled.isNotEmpty()) {
+        SectionLabel("Scheduled")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            scheduled.forEach { item ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = TvType.BodyStrong, maxLines = 1)
+                        Text("${item.channelName}, from ${formatTime(item.start)}", style = TvType.Caption, color = Tv.Ink3)
+                    }
+                    PillButton("Cancel", {
+                        runCatching { RecordingStore(context.filesDir).removeSchedule(item.id) }
+                        scheduled = loadScheduled()
+                    })
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
     if (items.isEmpty()) {
-        if (!recordingNow) Message("Nothing recorded yet. Pick a show in the guide and choose Record.")
+        if (!recordingNow && scheduled.isEmpty()) Message("Nothing recorded yet. Pick a show in the guide and choose Record.")
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

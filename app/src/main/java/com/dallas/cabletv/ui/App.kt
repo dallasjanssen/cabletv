@@ -103,7 +103,10 @@ import com.dallas.cabletv.data.companion.server.PairedPhone
 import com.dallas.cabletv.data.companion.server.PairingManager
 import com.dallas.cabletv.data.companion.server.PinGate
 import com.dallas.cabletv.data.companion.server.SettingsUpdater
+import com.dallas.cabletv.data.PIN_GRACE_10M
+import com.dallas.cabletv.data.PIN_GRACE_1H
 import com.dallas.cabletv.data.PIN_GRACE_NONE
+import com.dallas.cabletv.data.PIN_GRACE_UNTIL_CLEAR
 import com.dallas.cabletv.data.PlayerOptionsStore
 import com.dallas.cabletv.data.dueReminders
 import com.dallas.cabletv.data.pinGraceCovers
@@ -250,13 +253,19 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // ------------------------------------------------------------ Channels and guide
     var loadedChannels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     var hiddenTerms by remember { mutableStateOf(settings.hiddenTerms) }
-    var contentUnlocked by remember { mutableStateOf(false) }
+    // Movies and shows the PIN was entered for, mapped to when it was entered. Each title unlocks on its own,
+    // and a show unlocks as a whole. How long an entry holds follows the "A correct PIN lasts" setting.
+    var unlockedTitles by remember { mutableStateOf(mapOf<String, Long>()) }
     var pinUnlockedAt by remember { mutableLongStateOf(0L) }
     var pinUnlockedChannel by remember { mutableStateOf<String?>(null) }
     var pinSet by remember { mutableStateOf(store.hasPin()) }
     var pinPurpose by remember { mutableStateOf(PinPurpose.NONE) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var afterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
+    // The channel the PIN pad is being asked for, so a correct PIN covers that channel and no other.
+    var pinForChannel by remember { mutableStateOf<String?>(null) }
+    // The movie or show the PIN pad is being asked for, so a correct PIN unlocks that title only.
+    var pinForTitle by remember { mutableStateOf<String?>(null) }
     val channels = remember(loadedChannels, hiddenTerms, playerOptions) {
         presentedChannels(loadedChannels, hiddenTerms, playerOptions)
     }
@@ -456,7 +465,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             watchedId = null
         }
         profileId = id
-        contentUnlocked = false
+        unlockedTitles = emptyMap()
         pinUnlockedAt = 0L
         pinUnlockedChannel = null
     }
@@ -520,23 +529,42 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         val byGroup = isLocked(ch.providerName, ch.group, settings.lockedTerms, pinSet)
         val byChannel = pinSet && ch.id in playerOptions.blockedIds
         if (!byGroup && !byChannel) return false
-        if (contentUnlocked && playerOptions.pinGrace == PIN_GRACE_NONE) return false
+        // "Every time": a correct PIN covers only the channel it was typed for, until the viewer moves on.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE) return !(pinUnlockedAt > 0L && pinUnlockedChannel == ch.id)
         if (pinGraceCovers(playerOptions.pinGrace, pinUnlockedAt, System.currentTimeMillis(), pinUnlockedChannel, ch.id)) {
             return false
         }
         return true
     }
 
+    // A movie unlocks by its own source and id. A show, and every episode of it, unlocks together under the
+    // show's id, so one PIN opens the whole show for the session.
+    fun vodKey(item: VodItem): String {
+        val show = if (item.type == "Series") item.id else item.seriesId
+        return if (!show.isNullOrEmpty()) "${item.source}:show:$show" else "${item.source}:${item.id}"
+    }
+
     // A title is locked by its own name, its category, or the show it belongs to.
+    // How long a movie or show PIN holds, from when it was entered. "Every time" holds until the viewer leaves
+    // the title screens, which go() handles, so here it simply holds.
+    fun vodPinCovers(enteredAt: Long, nowMs: Long): Boolean = when (playerOptions.pinGrace) {
+        PIN_GRACE_10M -> nowMs - enteredAt < 10 * 60_000L
+        PIN_GRACE_1H -> nowMs - enteredAt < 60 * 60_000L
+        else -> true
+    }
+
     fun vodLocked(item: VodItem): Boolean {
-        if (contentUnlocked) return false
+        val enteredAt = unlockedTitles[vodKey(item)]
+        if (enteredAt != null && vodPinCovers(enteredAt, System.currentTimeMillis())) return false
         val terms = settings.lockedTerms
         return isLocked(item.name, item.category, terms, pinSet) ||
             item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
     }
 
-    fun askContentPin(then: (() -> Unit)?) {
+    fun askContentPin(then: (() -> Unit)?, forChannelId: String? = null, forTitle: String? = null) {
         afterUnlock = then
+        pinForChannel = forChannelId
+        pinForTitle = forTitle
         pinError = null
         pinPurpose = PinPurpose.CONTENT
     }
@@ -607,6 +635,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     lateinit var open: (Screen) -> Unit
 
     fun applyTune(ch: LiveChannel) {
+        // "Every time" lets a PIN cover only the channel it was typed for. Moving to another channel ends it.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE && pinUnlockedChannel != ch.id) {
+            pinUnlockedAt = 0L
+            pinUnlockedChannel = null
+        }
         currentChannelId = ch.id
         previewId = null
         replayUrl = null
@@ -619,7 +652,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             return
         }
         if (lockedNow(ch)) {
-            askContentPin { applyTune(ch) }
+            askContentPin({ applyTune(ch) }, ch.id)
             return
         }
         applyTune(ch)
@@ -690,7 +723,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             return
         }
         if (lockedNow(ch)) {
-            askContentPin { startReplay(ch, program) }
+            askContentPin({ startReplay(ch, program) }, ch.id)
             return
         }
         fun begin(url: String) {
@@ -732,7 +765,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     fun record(ch: LiveChannel, program: Program) {
         if (lockedNow(ch)) {
-            askContentPin { record(ch, program) }
+            askContentPin({ record(ch, program) }, ch.id)
             return
         }
         if (ch.origin == "stalker") {
@@ -745,9 +778,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         }
         val id = "${ch.id.hashCode()}-${program.start}"
         val storeFiles = RecordingStore(context.filesDir)
+        // The window with the early and late padding. The provider's timeshift address must cover this
+        // window, not only the programme, or the padding is cut off.
+        val (start, end) = recordingWindow(program.start, program.end, playerOptions.recordPadStartMin, playerOptions.recordPadEndMin)
         fun startWith(url: String) {
             val nowMs = System.currentTimeMillis()
-            val (start, end) = recordingWindow(program.start, program.end, playerOptions.recordPadStartMin, playerOptions.recordPadEndMin)
             if (start > nowMs + 20_000) {
                 storeFiles.addSchedule(ScheduledRecording(id, ch.id, ch.name, program.title, url, start, end))
                 showToast("Will record ${program.title}. Leave the app open until it starts. This uses another connection.")
@@ -761,13 +796,13 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (ch.origin == "xtream" && client != null && ch.catchup) {
             scope.launch {
                 val url = withContext(Dispatchers.IO) {
-                    runCatching { client.resolveTimeshiftUrl(ch.id, program.start, program.end) }.getOrNull()
+                    runCatching { client.resolveTimeshiftUrl(ch.id, start, end) }.getOrNull()
                 } ?: ch.streamUrl
                 startWith(url)
             }
             return
         }
-        val local = if (ch.catchup) m3uCatchupUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, program.start, program.end) else null
+        val local = if (ch.catchup) m3uCatchupUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end) else null
         startWith(local ?: ch.streamUrl)
     }
 
@@ -1041,6 +1076,15 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         }
         // Leaving Settings locks it again.
         if (screen == Screen.Settings && target != Screen.Settings) settingsUnlocked = false
+        // "Every time" asks again after the viewer leaves live TV.
+        if (target != Screen.Live && playerOptions.pinGrace == PIN_GRACE_NONE) {
+            pinUnlockedAt = 0L
+            pinUnlockedChannel = null
+        }
+        // "Every time" for movies and shows ends the unlock once the viewer leaves the title screens.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE && target != Screen.OnDemand && target != Screen.Home && target != Screen.Search) {
+            unlockedTitles = emptyMap()
+        }
         if (target != Screen.Guide) previewBounds = null
         screen = target
     }
@@ -1061,7 +1105,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             pendingVod = item
             go(Screen.OnDemand)
         }
-        if (vodLocked(item)) askContentPin { openItem() } else openItem()
+        if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
     }
     val pendingLink = link ?: companionLink
     LaunchedEffect(pendingLink, loadedChannels, channelsLoading, channelError, settings.hasLiveSource) {
@@ -1390,7 +1434,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     onExit = { go(Screen.Home) },
                     showToast = showToast,
                     locked = channelLocked,
-                    onUnlock = { askContentPin(null) },
+                    onUnlock = { askContentPin(null, current?.id) },
                     overlayOpen = overlayOpen,
                     onReload = { channelReload++ },
                     onOpenSettings = {
@@ -1422,7 +1466,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                             pendingVod = item
                             go(Screen.OnDemand)
                         }
-                        if (vodLocked(item)) askContentPin { openItem() } else openItem()
+                        if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
                     },
                     onSetUp = {
                         settingsPane = SettingsPane.Live
@@ -1486,7 +1530,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         vodOrigin = Screen.OnDemand
                         if (back != Screen.OnDemand) go(back)
                     },
-                    requireUnlock = { item, proceed -> if (vodLocked(item)) askContentPin(proceed) else proceed() }
+                    requireUnlock = { item, proceed -> if (vodLocked(item)) askContentPin(proceed, forTitle = vodKey(item)) else proceed() }
                 )
                 Screen.Search -> SearchScreen(
                     nav = nav,
@@ -1507,7 +1551,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                             pendingVod = item
                             go(Screen.OnDemand)
                         }
-                        if (vodLocked(item)) askContentPin { openItem() } else openItem()
+                        if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
                     }
                 )
                 Screen.Settings -> SettingsScreen(
@@ -1534,7 +1578,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         profiles = profileStore.profiles()
                         profileId = profileStore.active()
                         if (wasActive) {
-                            contentUnlocked = false
+                            unlockedTitles = emptyMap()
                             pinUnlockedAt = 0L
                             pinUnlockedChannel = null
                         }
@@ -1649,9 +1693,27 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     subtitle = pinSubtitle("This is locked."),
                     onComplete = { entered ->
                         if (pinMatches(entered)) {
-                            contentUnlocked = true
-                            pinUnlockedAt = System.currentTimeMillis()
-                            pinUnlockedChannel = current?.id
+                            val title = pinForTitle
+                            if (title != null) {
+                                // A movie or show unlocks only itself, or the show as a whole. Under "Until a
+                                // different locked channel or title" a new title replaces the one before.
+                                // Timed grace still covers live TV as before, but "Every time" leaves live TV alone.
+                                val now = System.currentTimeMillis()
+                                unlockedTitles = if (playerOptions.pinGrace == PIN_GRACE_UNTIL_CLEAR) {
+                                    mapOf(title to now)
+                                } else {
+                                    unlockedTitles + (title to now)
+                                }
+                                if (playerOptions.pinGrace != PIN_GRACE_NONE) {
+                                    pinUnlockedAt = now
+                                    pinUnlockedChannel = current?.id
+                                }
+                            } else {
+                                pinUnlockedAt = System.currentTimeMillis()
+                                pinUnlockedChannel = pinForChannel ?: current?.id
+                            }
+                            pinForChannel = null
+                            pinForTitle = null
                             pinPurpose = PinPurpose.NONE
                             val next = afterUnlock
                             afterUnlock = null

@@ -73,4 +73,11 @@ class RecordingStoreTest {
         assertTrue(File(dir, "active.ts").exists())
         assertFalse(File(dir, "orphan.ts").exists())
     }
+
+    @Test
+    fun notStartedYetLeavesOutRecordingsInProgress() {
+        val later = ScheduledRecording("later", "c", "C", "T", "u", 2_000L, 3_000L)
+        val inProgress = ScheduledRecording("now", "c", "C", "T", "u", 500L, 3_000L)
+        assertEquals(listOf("later"), notStartedYet(listOf(later, inProgress), 1_000L).map { it.id })
+    }
 }
