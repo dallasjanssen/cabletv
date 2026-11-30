@@ -62,6 +62,9 @@ const val GROUP_ALL = "All channels"
 /** Where the guide's highlight is: a row, and a programme's start time, or null for the channel name. */
 private data class GuideFocus(val row: Int, val start: Long?)
 
+/** What a row that does not hold the highlight is given. A row only reads focus for its own index, so this changes nothing it draws. */
+private val NO_ROW_FOCUS = GuideFocus(-1, null)
+
 /** Stands in for a channel with no guide data, so every row still has one cell to land on. */
 private val NO_INFO = Program("No guide information", 0L, Long.MAX_VALUE / 4)
 /** Rows whose cells are kept while the guide is open. Larger than a screen, so scrolling does not rebuild them. */
@@ -615,7 +618,9 @@ fun GuideScreen(
                                     ch = ch,
                                     cells = cellsOf(ch),
                                     rowIndex = i,
-                                    focus = shown,
+                                    // Only the row that holds the highlight gets the focus value. Other rows keep the same
+                                    // argument from one focus move to the next, so Compose skips them.
+                                    focus = if (i == shown.row) shown else NO_ROW_FOCUS,
                                     target = target,
                                     windowStart = windowStart,
                                     windowEnd = windowEnd,
