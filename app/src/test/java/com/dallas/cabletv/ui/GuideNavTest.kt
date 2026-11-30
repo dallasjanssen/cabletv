@@ -43,6 +43,30 @@ class GuideNavTest {
     }
 
     @Test
+    fun rightReachesEveryLaterShowWhenTheWindowStartsInsideALongOne() {
+        // The reported case: a 7 to 9 PM show, then half-hour shows, with a one hour window (narrow phone).
+        val cells = guideCells(
+            listOf(
+                Program("Long", 0L, 2 * hour),
+                Program("Next", 2 * hour, 2 * hour + slot),
+                Program("After", 2 * hour + slot, 3 * hour)
+            )
+        )
+        // Right from the long show moves the window on so "Next" (9 PM) is inside it.
+        val first = stepRight(cells, 0, windowStart = 0L, span = hour, lastWindow = 48 * hour)
+        assertEquals(2 * hour, first?.start)
+        assertEquals(hour + slot, first?.windowStart)
+        // Right again reaches "After", which starts after the window's first half hour.
+        val second = stepRight(cells, 1, windowStart = hour + slot, span = hour, lastWindow = 48 * hour)
+        assertEquals(2 * hour + slot, second?.start)
+        assertEquals(2 * hour, second?.windowStart)
+        // Left from "Next" brings the window back to the long show.
+        val back = stepLeft(cells, 1, windowStart = hour + slot, earliest = -10 * hour)
+        assertEquals(0L, back.start)
+        assertEquals(0L, back.windowStart)
+    }
+
+    @Test
     fun rightStopsAtTheEndOfTheGuide() {
         val cells = guideCells(listOf(Program("A", 0L, hour), Program("B", 20 * hour, 21 * hour)))
         assertNull(stepRight(cells, 0, windowStart = 0L, span = 2 * hour, lastWindow = 10 * hour))
