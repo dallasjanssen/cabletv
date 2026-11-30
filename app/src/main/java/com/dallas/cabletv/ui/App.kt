@@ -48,6 +48,7 @@ import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
+import com.dallas.cabletv.data.ChannelGroupStore
 import com.dallas.cabletv.data.PickUpEntry
 import com.dallas.cabletv.data.ProviderNextUp
 import com.dallas.cabletv.data.orderNextUp
@@ -213,7 +214,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     var vodOrigin by remember { mutableStateOf(Screen.OnDemand) }
     var settingsPane by remember { mutableStateOf(SettingsPane.Phone) }
     // The category picked in the guide or the channel list. Both show the same one.
-    var channelGroup by remember { mutableStateOf(GROUP_ALL) }
+    // Saved, so the guide and channel list open on the same category after a restart.
+    var channelGroup by remember { mutableStateOf(ChannelGroupStore.load(context, GROUP_ALL)) }
+    LaunchedEffect(channelGroup) { ChannelGroupStore.save(context, channelGroup) }
     // The search text lives here, not on the Search screen, which leaves composition when Live TV opens.
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
@@ -1479,7 +1482,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 Screen.Search -> SearchScreen(
                     nav = nav,
                     query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                    onType = { key -> searchQuery = typedQuery(searchQuery, key) },
                     channels = channels,
                     favorites = favorites,
                     guide = guide,
