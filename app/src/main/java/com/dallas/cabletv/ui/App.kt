@@ -1479,7 +1479,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 Screen.Search -> SearchScreen(
                     nav = nav,
                     query = searchQuery,
-                    onQueryChange = { searchQuery = it },
+                    onType = { key -> searchQuery = typedQuery(searchQuery, key) },
                     channels = channels,
                     favorites = favorites,
                     guide = guide,
