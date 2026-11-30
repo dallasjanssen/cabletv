@@ -524,8 +524,12 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         return true
     }
 
-    // A movie or show is identified by its source and id, so one unlock does not cover another title.
-    fun vodKey(item: VodItem): String = "${item.source}:${item.id}"
+    // A movie unlocks by its own source and id. A show, and every episode of it, unlocks together under the
+    // show's id, so one PIN opens the whole show for the session.
+    fun vodKey(item: VodItem): String {
+        val show = if (item.type == "Series") item.id else item.seriesId
+        return if (!show.isNullOrEmpty()) "${item.source}:show:$show" else "${item.source}:${item.id}"
+    }
 
     // A title is locked by its own name, its category, or the show it belongs to.
     fun vodLocked(item: VodItem): Boolean {
