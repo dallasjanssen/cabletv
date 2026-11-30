@@ -74,6 +74,24 @@ jobs:
           ./gradlew --no-daemon assembleRelease -PversionCode=${{ github.run_number }}
           echo "built=true" >> "$GITHUB_OUTPUT"
 
+      - name: Build profileable APK
+        # Same signing as the release build. Only an artifact: the release job never publishes it.
+        id: profiling_build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.SKIP_RELEASE != 'true'
+        env:
+          CABLETV_KEYSTORE_PASSWORD: ${{ secrets.CABLETV_KEYSTORE_PASSWORD }}
+          CABLETV_KEY_ALIAS: ${{ secrets.CABLETV_KEY_ALIAS }}
+          CABLETV_KEY_PASSWORD: ${{ secrets.CABLETV_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon assembleProfiling -PversionCode=${{ github.run_number }}
+
+      - name: Upload profileable APK
+        if: steps.profiling_build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cabletv-profiling-apk
+          path: app/build/outputs/apk/profiling/app-profiling.apk
+          if-no-files-found: error
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:

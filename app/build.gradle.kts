@@ -58,6 +58,13 @@ android {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
+        // The release build, but profileable: simpleperf can record it from the shell. Not debuggable, and CI
+        // uploads it only as a build artifact, never as a release, so the in-app updater does not offer it.
+        create("profiling") {
+            initWith(getByName("release"))
+            isProfileable = true
+            matchingFallbacks += listOf("release")
+        }
     }
 }
 
