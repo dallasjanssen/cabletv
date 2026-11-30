@@ -153,15 +153,28 @@ class GuideData(private val scope: CoroutineScope) {
         return withShortListing(ch, full)
     }
 
+    /**
+     * The last merged list built for each channel. Rows compare lists by identity, so the same list is handed back
+     * while the grid and the short listing are unchanged. Otherwise every redraw would rebuild the row's cells.
+     */
+    private class Merged(val full: List<Program>, val short: NowNext, val out: List<Program>)
+    private val merged = object : LinkedHashMap<ChannelKey, Merged>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<ChannelKey, Merged>?): Boolean =
+            size > SCHEDULE_KEEP
+    }
+
     /** Adds the provider's short listing where the downloaded grid misses the current hour. */
     private fun withShortListing(ch: LiveChannel, full: List<Program>): List<Program> {
         val now = System.currentTimeMillis()
         if (full.any { now >= it.start && now < it.end }) return full
         // The downloaded grid can miss the current hour. The provider's short listing fills that hole.
         val nn = shortListing(ch) ?: return full
+        val key = ch.epgId to ch.name
+        merged[key]?.let { if (it.full === full && it.short == nn) return it.out }
         val extra = listOfNotNull(nn.now, nn.next).filter { p -> p.end > p.start && full.none { it.start == p.start } }
-        if (extra.isEmpty()) return full
-        return (full + extra).sortedBy { it.start }
+        val out = if (extra.isEmpty()) full else (full + extra).sortedBy { it.start }
+        merged[key] = Merged(full, nn, out)
+        return out
     }
 
     /**
