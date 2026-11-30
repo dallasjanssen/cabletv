@@ -58,6 +58,9 @@ private fun rememberPhoneSignIn(
     fun open() {
         running.getAndSet(null)?.stop()
         val pin = (100000 + SecureRandom().nextInt(900000)).toString()
+        // The server this code belongs to. Its end is handled only while it is still the one shown, so an
+        // end that arrives late cannot stop a newer code's server.
+        var self: PhoneSignInServer? = null
         val server = PhoneSignInServer(
             pin,
             onReceive = { fields ->
@@ -70,15 +73,18 @@ private fun rememberPhoneSignIn(
             backupJson = { latestBackupJson?.invoke().orEmpty() }.takeIf { latestBackupJson != null },
             onEnd = { why ->
                 scope.launch {
-                    running.getAndSet(null)?.stop()
-                    code = null
-                    problem = when (why) {
-                        SignInEnd.TooManyWrongCodes -> "Too many wrong codes. Press New code."
-                        SignInEnd.Expired -> "The code expired. Press New code."
+                    if (running.compareAndSet(self, null)) {
+                        self?.stop()
+                        code = null
+                        problem = when (why) {
+                            SignInEnd.TooManyWrongCodes -> "Too many wrong codes. Press New code."
+                            SignInEnd.Expired -> "The code expired. Press New code."
+                        }
                     }
                 }
             }
         )
+        self = server
         val port = runCatching { server.start() }.getOrNull()
         val ip = localIpv4(appContext)
         if (port == null || ip == null) {
