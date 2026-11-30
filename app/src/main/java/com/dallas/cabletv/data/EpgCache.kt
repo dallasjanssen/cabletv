@@ -477,7 +477,7 @@ object EpgCache {
         // Shift once, then pick now and next. Doing it the other way round would name a show
         // that the grid, which uses the same shifted times, does not have under the now line.
         val list = shown(chosen.rows)
-        val current = list.firstOrNull { now >= it.start && now < it.end }
+        val current = onAir(list, now)
         val next = list.firstOrNull { it.start > now }
         if (current == null && next == null) return null
         return NowNext(
@@ -494,7 +494,8 @@ object EpgCache {
     /**
      * The only shift applied to listings read from the database. [schedule] and [nowNext] both use it,
      * so the grid and now/next cannot move a programme by different amounts. An offset of 0 returns
-     * the same list.
+     * the same list. Times are not trimmed here: the programmes returned are the listed ones, so Record and
+     * Replay get the full show. Overlaps are resolved only where the programme on air is picked (see [onAir]).
      */
     private fun shown(rows: List<Program>): List<Program> = applyGuideOffset(rows, guideOffsetMinutes())
 
@@ -755,6 +756,36 @@ internal fun buildEpgAliases(ids: Set<String>, names: List<Pair<String, String>>
     ids.forEach { add(it, it) }
     names.forEach { (name, id) -> add(name, id) }
     return aliases
+}
+
+/**
+ * The programme on air at [now], with its listed times. When listings overlap, the show the grid draws under now
+ * wins (see [withoutOverlaps]). A show nested inside a longer one that is still airing falls back to the longer show,
+ * so now and next never go blank during it.
+ */
+internal fun onAir(programs: List<Program>, now: Long): Program? {
+    val drawn = withoutOverlaps(programs).firstOrNull { now >= it.start && now < it.end }
+    if (drawn != null) return programs.first { it.start == drawn.start && it.end > it.start }
+    return programs.firstOrNull { now >= it.start && now < it.end }
+}
+
+/**
+ * Trims each programme so it ends where the next one starts, and drops any with no time left. Feeds merged into
+ * one guide can overlap on a channel (two shows that both cover 7 to 9 PM, for example). Trimming leaves one show
+ * at each moment, so the grid and now/next name the same programme. The later-starting show wins the overlap.
+ * Where two programmes start at the same time, the first one listed is kept.
+ */
+internal fun withoutOverlaps(programs: List<Program>): List<Program> {
+    val sorted = programs.filter { it.end > it.start }.sortedBy { it.start }
+    val distinct = ArrayList<Program>(sorted.size)
+    for (p in sorted) if (distinct.isEmpty() || distinct.last().start != p.start) distinct += p
+    val out = ArrayList<Program>(distinct.size)
+    for (i in distinct.indices) {
+        val p = distinct[i]
+        val end = minOf(p.end, distinct.getOrNull(i + 1)?.start ?: p.end)
+        out += if (end == p.end) p else p.copy(end = end)
+    }
+    return out
 }
 
 /** The id's listings, unless they miss the current show and the name's listings have it. */

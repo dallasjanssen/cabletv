@@ -993,7 +993,9 @@ internal fun guideCells(programs: List<Program>): List<GuideCell> {
  * else the nearest one already in the window. -1 when the window shows nothing for the row.
  */
 internal fun cellIndexAt(cells: List<GuideCell>, t: Long, winStart: Long, winEnd: Long): Int {
-    val on = cells.indexOfFirst { t >= it.start && t < it.end }
+    // The show drawn under t, then the listed show that is airing (a nested show's longer parent), as onAir picks it.
+    var on = cells.indexOfFirst { t >= it.start && t < it.end }
+    if (on < 0) on = cells.indexOfFirst { t >= it.program.start && t < it.program.end }
     if (on >= 0) return on
     val soon = cells.indexOfFirst { it.start >= t && it.start < winEnd }
     if (soon >= 0) return soon
