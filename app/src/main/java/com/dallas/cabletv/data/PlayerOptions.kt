@@ -221,11 +221,11 @@ private fun pairMap(raw: String): Map<String, String> {
 }
 
 /**
- * Removes a country prefix when [stripCountry] is set, then any extra prefixes and suffixes
- * the viewer typed. Matching is case-insensitive and trims the separators they typed.
+ * A channel name as shown everywhere: the shared [cleanDisplayName] rule, then any extra prefixes
+ * and suffixes the viewer typed in Settings. Matching is case-insensitive and trims the separators they typed.
  */
-fun tidyChannelName(name: String, stripCountry: Boolean, prefixes: String, suffixes: String): String {
-    var result = if (stripCountry) displayName(name) else name.trim()
+fun tidyChannelName(name: String, prefixes: String, suffixes: String): String {
+    var result = cleanDisplayName(name)
     for (prefix in csvSet(prefixes)) {
         if (result.startsWith(prefix, ignoreCase = true)) {
             result = result.substring(prefix.length).trim()

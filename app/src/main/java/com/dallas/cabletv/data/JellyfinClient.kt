@@ -99,7 +99,7 @@ class JellyfinClient(server: String, private val token: String, private val user
             }
             VodItem(
                 id = id,
-                name = o.str("Name") ?: "",
+                name = cleanDisplayName(o.str("Name") ?: ""),
                 year = o.optInt("ProductionYear", 0).takeIf { it > 0 },
                 overview = o.str("Overview"),
                 posterUrl = "$base/Items/$id/Images/Primary?maxHeight=480&api_key=$token",
@@ -109,7 +109,7 @@ class JellyfinClient(server: String, private val token: String, private val user
                 backdropUrl = backdropId?.let { "$base/Items/$it/Images/Backdrop?maxWidth=1280&api_key=$token" },
                 season = if (type == "Episode") o.optInt("ParentIndexNumber", 0).takeIf { it > 0 } else null,
                 episode = if (type == "Episode") o.optInt("IndexNumber", 0).takeIf { it > 0 } else null,
-                seriesName = o.str("SeriesName"),
+                seriesName = o.str("SeriesName")?.let(::cleanDisplayName),
                 runtimeMinutes = (o.optLong("RunTimeTicks", 0L) / 600_000_000L).toInt().takeIf { it > 0 },
                 progress = userData?.optDouble("PlayedPercentage", 0.0)?.takeIf { it > 0.0 }?.let { (it / 100.0).toFloat() },
                 // Jellyfin counts in ticks of 100 nanoseconds; 10,000 ticks make a millisecond.

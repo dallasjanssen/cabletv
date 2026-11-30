@@ -53,6 +53,7 @@ import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import coil.compose.AsyncImage
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.HA_PAUSED
 import com.dallas.cabletv.data.HA_PLAYING
 import com.dallas.cabletv.data.HomeAssistantReporter
@@ -107,10 +108,10 @@ private fun libraryRows(shelves: VodShelves): List<LibraryRow> {
     fun grouped(title: String, items: List<VodItem>): List<Pair<String, List<VodItem>>> {
         if (items.isEmpty()) return emptyList()
         // Categories that differ only in case or spacing share one row.
-        val groups = items.groupBy { it.category.trim().ifBlank { title }.lowercase() }
+        val groups = items.groupBy { cleanDisplayName(it.category).ifBlank { title }.lowercase() }
         if (groups.size <= 1) return listOf(title to items)
         return groups.values.map { list ->
-            val name = list.first().category.trim().ifBlank { title }
+            val name = cleanDisplayName(list.first().category).ifBlank { title }
             (if (name.equals(title, true)) title else "$title · $name") to list
         }
     }
@@ -360,7 +361,7 @@ private fun Library(
                     model = shown.backdropUrl ?: shown.posterUrl.takeIf { it.isNotBlank() },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(0.8f)
+                    modifier = Modifier.fillMaxSize().alpha(0.8f).artBlur(LocalArtBlur.current(shown))
                 )
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.5f to Tv.Bg.copy(alpha = 0.3f), 1f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Tv.Bg.copy(alpha = 0.5f), 0.25f to Color.Transparent, 0.4f to Color.Transparent, 1f to Tv.Bg)))
@@ -381,7 +382,7 @@ private fun Library(
                         Modifier.padding(start = side, end = side, top = 62.dp).widthIn(max = 540.dp).height(if (narrow) 110.dp else 136.dp),
                         verticalArrangement = Arrangement.Bottom
                     ) {
-                        Text(shown.seriesName ?: shown.name, style = if (narrow) TvType.Title else TvType.Hero.copy(fontSize = TvType.Headline.fontSize * 1.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(cleanDisplayName(shown.seriesName ?: shown.name), style = if (narrow) TvType.Title else TvType.Hero.copy(fontSize = TvType.Headline.fontSize * 1.2f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Spacer(Modifier.height(6.dp))
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             metaParts(shown).forEach { Text(it, style = TvType.Small, color = Tv.Ink2) }
@@ -406,7 +407,8 @@ private fun Library(
                                     if (target != null && r == target.first && i == target.second) mod = mod.focusRequester(requester)
                                     if (r == 0 && i == 0) mod = mod.focusRequester(firstCard)
                                     val click = { onOpen(LibraryFocus(row.key, keyOf(item), i), item) }
-                                    if (row.title == "Continue watching") {
+                                    // Next up shows the show's title and episode label the same way, so it uses the wide card too.
+                                    if (row.title == "Continue watching" || row.title == "Next up") {
                                         ResumeCard(item, onClick = click, modifier = mod, onFocus = { if (it) focused = item })
                                     } else {
                                         PosterCard(item, onClick = click, modifier = mod, onFocus = { if (it) focused = item })
@@ -513,7 +515,7 @@ private fun DetailScreen(
                 model = details.backdropUrl ?: details.posterUrl.takeIf { it.isNotBlank() },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(0.55f)
+                modifier = Modifier.fillMaxSize().alpha(0.55f).artBlur(LocalArtBlur.current(details))
             )
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Tv.Bg)))
@@ -545,7 +547,7 @@ private fun DetailScreen(
                 metaParts(details).filter { it != "Series" }.forEach { Text(it, style = TvType.Small, color = Tv.Ink2) }
                 if (isSeries && seasons.isNotEmpty()) Text("${seasons.size} season${if (seasons.size == 1) "" else "s"}", style = TvType.Small, color = Tv.Ink2)
             }
-            Text(details.name, style = TvType.Display, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(cleanDisplayName(details.name), style = TvType.Display, maxLines = 3, overflow = TextOverflow.Ellipsis)
             details.overview?.let { Text(it, style = TvType.Body, color = Tv.Ink2, maxLines = if (narrow) 4 else 6, overflow = TextOverflow.Ellipsis) }
             if (!isSeries && resumeMs > 0) {
                 val total = item.runtimeMinutes?.let { it * 60_000L }
@@ -658,7 +660,7 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
                     model = ep.posterUrl.takeIf { it.isNotBlank() },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().artBlur(LocalArtBlur.current(ep))
                 )
                 if (resumed && ep.progress != null) {
                     ProgressBar(ep.progress, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(6.dp), color = Tv.Accent, height = 3.dp)
@@ -1078,7 +1080,7 @@ private fun VodPlayer(
         if (controls && !tracks) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xC0000000), 0.26f to Color.Transparent, 0.58f to Color.Transparent, 1f to Color(0xD9000000))))
             Column(Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 28.dp, end = 40.dp)) {
-                Text(item.seriesName ?: item.name, style = TvType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(cleanDisplayName(item.seriesName ?: item.name), style = TvType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val sub = if (item.type == "Episode") listOfNotNull(episodeLabel(item), item.name.takeIf { item.seriesName != null }).joinToString(" · ") else item.year?.toString()
                 if (!sub.isNullOrBlank()) Text(sub, style = TvType.Small, color = Tv.Ink2)
             }

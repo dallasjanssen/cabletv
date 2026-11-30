@@ -48,6 +48,7 @@ import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
+import com.dallas.cabletv.data.ChannelGroupStore
 import com.dallas.cabletv.data.PickUpEntry
 import com.dallas.cabletv.data.ProviderNextUp
 import com.dallas.cabletv.data.orderNextUp
@@ -90,6 +91,7 @@ import com.dallas.cabletv.data.StalkerClient
 import com.dallas.cabletv.data.StreamCredentials
 import com.dallas.cabletv.data.UserStateStore
 import com.dallas.cabletv.data.VodItem
+import com.dallas.cabletv.data.isFlaggedVod
 import com.dallas.cabletv.data.XtreamClient
 import com.dallas.cabletv.data.companion.isTelevision
 import com.dallas.cabletv.data.companion.server.AppCompanionBackend
@@ -102,7 +104,10 @@ import com.dallas.cabletv.data.companion.server.PairedPhone
 import com.dallas.cabletv.data.companion.server.PairingManager
 import com.dallas.cabletv.data.companion.server.PinGate
 import com.dallas.cabletv.data.companion.server.SettingsUpdater
+import com.dallas.cabletv.data.PIN_GRACE_10M
+import com.dallas.cabletv.data.PIN_GRACE_1H
 import com.dallas.cabletv.data.PIN_GRACE_NONE
+import com.dallas.cabletv.data.PIN_GRACE_UNTIL_CLEAR
 import com.dallas.cabletv.data.PlayerOptionsStore
 import com.dallas.cabletv.data.dueReminders
 import com.dallas.cabletv.data.pinGraceCovers
@@ -213,7 +218,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     var vodOrigin by remember { mutableStateOf(Screen.OnDemand) }
     var settingsPane by remember { mutableStateOf(SettingsPane.Phone) }
     // The category picked in the guide or the channel list. Both show the same one.
-    var channelGroup by remember { mutableStateOf(GROUP_ALL) }
+    // Saved, so the guide and channel list open on the same category after a restart.
+    var channelGroup by remember { mutableStateOf(ChannelGroupStore.load(context, GROUP_ALL)) }
+    LaunchedEffect(channelGroup) { ChannelGroupStore.save(context, channelGroup) }
     // The search text lives here, not on the Search screen, which leaves composition when Live TV opens.
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
@@ -247,15 +254,21 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // ------------------------------------------------------------ Channels and guide
     var loadedChannels by remember { mutableStateOf<List<LiveChannel>>(emptyList()) }
     var hiddenTerms by remember { mutableStateOf(settings.hiddenTerms) }
-    var contentUnlocked by remember { mutableStateOf(false) }
+    // Movies and shows the PIN was entered for, mapped to when it was entered. Each title unlocks on its own,
+    // and a show unlocks as a whole. How long an entry holds follows the "A correct PIN lasts" setting.
+    var unlockedTitles by remember { mutableStateOf(mapOf<String, Long>()) }
     var pinUnlockedAt by remember { mutableLongStateOf(0L) }
     var pinUnlockedChannel by remember { mutableStateOf<String?>(null) }
     var pinSet by remember { mutableStateOf(store.hasPin()) }
     var pinPurpose by remember { mutableStateOf(PinPurpose.NONE) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var afterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val channels = remember(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions) {
-        presentedChannels(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions)
+    // The channel the PIN pad is being asked for, so a correct PIN covers that channel and no other.
+    var pinForChannel by remember { mutableStateOf<String?>(null) }
+    // The movie or show the PIN pad is being asked for, so a correct PIN unlocks that title only.
+    var pinForTitle by remember { mutableStateOf<String?>(null) }
+    val channels = remember(loadedChannels, hiddenTerms, playerOptions) {
+        presentedChannels(loadedChannels, hiddenTerms, playerOptions)
     }
     var channelsLoading by remember { mutableStateOf(false) }
     var channelError by remember { mutableStateOf<String?>(null) }
@@ -265,6 +278,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // The channel watched before the current one, and the current one once it has been on a moment.
     var priorChannelId by remember { mutableStateOf<String?>(null) }
     var watchedId by remember { mutableStateOf<String?>(null) }
+    // The channel the open channel list highlights. It plays as a preview until OK keeps it or the list closes.
+    var previewId by remember { mutableStateOf<String?>(null) }
 
     val xtream = remember(settings.xtreamServer, settings.xtreamUser, settings.xtreamPass) {
         if (settings.hasXtream) XtreamClient(settings.xtreamServer, settings.xtreamUser, settings.xtreamPass) else null
@@ -409,6 +424,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val index = if (chosen) foundIndex else seenIndex[0].coerceIn(0, (channels.size - 1).coerceAtLeast(0))
     SideEffect { if (foundIndex >= 0) seenIndex[0] = foundIndex }
     val current = channels.getOrNull(index)
+    // The picture: the highlighted channel while the list previews one, otherwise the channel chosen.
+    // The chosen channel alone still drives recents, the last channel and the watched logic.
+    val shownChannel = previewId?.let { id -> channels.firstOrNull { it.id == id } } ?: current
     val currentId by rememberUpdatedState(current?.id)
 
     // A channel counts as watched after about a second and a half, like a cable box, so Last
@@ -448,7 +466,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             watchedId = null
         }
         profileId = id
-        contentUnlocked = false
+        unlockedTitles = emptyMap()
         pinUnlockedAt = 0L
         pinUnlockedChannel = null
     }
@@ -500,7 +518,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // The show being replayed, so Google Home and Home Assistant name it. Only read while a replay plays.
     var replayProgram by remember { mutableStateOf<Program?>(null) }
     // A replay belongs to its channel. If the list moves to another channel, the replay is dropped.
-    val replay = replayUrl?.takeIf { replayChannelId == current?.id }
+    // A preview of another channel plays live, so the replay waits until the list closes.
+    val replay = replayUrl?.takeIf { replayChannelId == current?.id && previewId == null }
     var previewBounds by remember { mutableStateOf<Rect?>(null) }
     // The channel keeps playing behind Home and in the guide's preview. Elsewhere it stops, so a
     // provider that allows one stream at a time can play movies.
@@ -508,43 +527,69 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     // True when a channel needs the PIN and it has not been entered yet.
     fun lockedNow(ch: LiveChannel): Boolean {
-        val byGroup = isLocked(ch.name, ch.group, settings.lockedTerms, pinSet)
+        val byGroup = isLocked(ch.providerName, ch.group, settings.lockedTerms, pinSet)
         val byChannel = pinSet && ch.id in playerOptions.blockedIds
         if (!byGroup && !byChannel) return false
-        if (contentUnlocked && playerOptions.pinGrace == PIN_GRACE_NONE) return false
+        // "Every time": a correct PIN covers only the channel it was typed for, until the viewer moves on.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE) return !(pinUnlockedAt > 0L && pinUnlockedChannel == ch.id)
         if (pinGraceCovers(playerOptions.pinGrace, pinUnlockedAt, System.currentTimeMillis(), pinUnlockedChannel, ch.id)) {
             return false
         }
         return true
     }
 
-    // A title is locked by its own name, its category, or the show it belongs to.
-    fun vodLocked(item: VodItem): Boolean {
-        if (contentUnlocked) return false
-        val terms = settings.lockedTerms
-        return isLocked(item.name, item.category, terms, pinSet) ||
-            item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
+    // A movie unlocks by its own source and id. A show, and every episode of it, unlocks together under the
+    // show's id, so one PIN opens the whole show for the session.
+    fun vodKey(item: VodItem): String {
+        val show = if (item.type == "Series") item.id else item.seriesId
+        return if (!show.isNullOrEmpty()) "${item.source}:show:$show" else "${item.source}:${item.id}"
     }
 
-    fun askContentPin(then: (() -> Unit)?) {
+    // How long a movie or show PIN holds, from when it was entered. "Every time" holds until the viewer leaves
+    // the title screens, which go() handles, so here it simply holds.
+    fun vodPinCovers(enteredAt: Long, nowMs: Long): Boolean = when (playerOptions.pinGrace) {
+        PIN_GRACE_10M -> nowMs - enteredAt < 10 * 60_000L
+        PIN_GRACE_1H -> nowMs - enteredAt < 60 * 60_000L
+        else -> true
+    }
+
+    // A title asks for the PIN when it is flagged (see isFlaggedVod: its own name, its category, an adult
+    // category, or the show it belongs to) and no PIN covering it has been entered. The same check drives the
+    // artwork blur, so a blurred title always asks first.
+    fun vodLocked(item: VodItem): Boolean {
+        val enteredAt = unlockedTitles[vodKey(item)]
+        if (enteredAt != null && vodPinCovers(enteredAt, System.currentTimeMillis())) return false
+        return isFlaggedVod(item, settings.lockedTerms, pinSet)
+    }
+
+    // Artwork is blurred exactly where vodLocked asks for the PIN. Read by the tiles and heroes.
+    val artBlur: (VodItem) -> Boolean = remember(pinSet, unlockedTitles, settings.lockedFilters, playerOptions.pinGrace) {
+        val check: (VodItem) -> Boolean = { item -> vodLocked(item) }
+        check
+    }
+
+    fun askContentPin(then: (() -> Unit)?, forChannelId: String? = null, forTitle: String? = null) {
         afterUnlock = then
+        pinForChannel = forChannelId
+        pinForTitle = forTitle
         pinError = null
         pinPurpose = PinPurpose.CONTENT
     }
 
     // A locked channel does not play. Live TV says so and OK asks for the PIN; other screens stay as they are.
-    val channelLocked = current != null && lockedNow(current)
-    val playUrl = if (channelLocked) null else replay ?: current?.streamUrl
+    val channelLocked = shownChannel != null && lockedNow(shownChannel)
+    val playUrl = if (channelLocked) null else replay ?: shownChannel?.streamUrl
     // The Stalker channel whose failure was already announced, so retries do not repeat the toast.
     var stalkerToastFor by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(playUrl, liveActive, foreground, current?.origin, live.reloadRequests) {
+    LaunchedEffect(playUrl, liveActive, foreground, shownChannel?.origin, live.reloadRequests) {
         if (!liveActive || !foreground || playUrl == null) {
             live.stop()
             return@LaunchedEffect
         }
-        // A short wait means holding a key only loads the channel you stop on.
+        // A short wait means holding a key only loads the channel you stop on. Moving through the
+        // channel list restarts this wait, so only the channel the highlight rests on is loaded.
         delay(playerOptions.zapDelayMs.coerceIn(0, 5_000).toLong())
-        val ch = current
+        val ch = shownChannel
         if (replay == null && ch?.origin == "stalker") {
             // The portal gives each channel a fresh address. The old channel stops meanwhile, so it
             // never plays under this channel's name.
@@ -597,7 +642,13 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     lateinit var open: (Screen) -> Unit
 
     fun applyTune(ch: LiveChannel) {
+        // "Every time" lets a PIN cover only the channel it was typed for. Moving to another channel ends it.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE && pinUnlockedChannel != ch.id) {
+            pinUnlockedAt = 0L
+            pinUnlockedChannel = null
+        }
         currentChannelId = ch.id
+        previewId = null
         replayUrl = null
     }
 
@@ -608,7 +659,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             return
         }
         if (lockedNow(ch)) {
-            askContentPin { applyTune(ch) }
+            askContentPin({ applyTune(ch) }, ch.id)
             return
         }
         applyTune(ch)
@@ -643,9 +694,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         nowPlaying.onNext = { stepChannel(1) }
         nowPlaying.onPrevious = { stepChannel(-1) }
     }
-    val showingLive = liveActive && foreground && playUrl != null && current != null
-    LaunchedEffect(showingLive, current?.id, replay, live.playing) {
-        val ch = current?.takeIf { showingLive }
+    val showingLive = liveActive && foreground && playUrl != null && shownChannel != null
+    LaunchedEffect(showingLive, shownChannel?.id, replay, live.playing) {
+        val ch = shownChannel?.takeIf { showingLive }
         if (ch == null) {
             nowPlaying.show(null)
             HomeAssistantReporter.clear("live")
@@ -679,7 +730,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             return
         }
         if (lockedNow(ch)) {
-            askContentPin { startReplay(ch, program) }
+            askContentPin({ startReplay(ch, program) }, ch.id)
             return
         }
         fun begin(url: String) {
@@ -721,7 +772,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     fun record(ch: LiveChannel, program: Program) {
         if (lockedNow(ch)) {
-            askContentPin { record(ch, program) }
+            askContentPin({ record(ch, program) }, ch.id)
             return
         }
         if (ch.origin == "stalker") {
@@ -734,9 +785,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         }
         val id = "${ch.id.hashCode()}-${program.start}"
         val storeFiles = RecordingStore(context.filesDir)
+        // The window with the early and late padding. The provider's timeshift address must cover this
+        // window, not only the programme, or the padding is cut off.
+        val (start, end) = recordingWindow(program.start, program.end, playerOptions.recordPadStartMin, playerOptions.recordPadEndMin)
         fun startWith(url: String) {
             val nowMs = System.currentTimeMillis()
-            val (start, end) = recordingWindow(program.start, program.end, playerOptions.recordPadStartMin, playerOptions.recordPadEndMin)
             if (start > nowMs + 20_000) {
                 storeFiles.addSchedule(ScheduledRecording(id, ch.id, ch.name, program.title, url, start, end))
                 showToast("Will record ${program.title}. Leave the app open until it starts. This uses another connection.")
@@ -750,13 +803,13 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (ch.origin == "xtream" && client != null && ch.catchup) {
             scope.launch {
                 val url = withContext(Dispatchers.IO) {
-                    runCatching { client.resolveTimeshiftUrl(ch.id, program.start, program.end) }.getOrNull()
+                    runCatching { client.resolveTimeshiftUrl(ch.id, start, end) }.getOrNull()
                 } ?: ch.streamUrl
                 startWith(url)
             }
             return
         }
-        val local = if (ch.catchup) m3uCatchupUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, program.start, program.end) else null
+        val local = if (ch.catchup) m3uCatchupUrl(ch.streamUrl, ch.catchupType, ch.catchupSource, start, end) else null
         startWith(local ?: ch.streamUrl)
     }
 
@@ -1030,6 +1083,15 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         }
         // Leaving Settings locks it again.
         if (screen == Screen.Settings && target != Screen.Settings) settingsUnlocked = false
+        // "Every time" asks again after the viewer leaves live TV.
+        if (target != Screen.Live && playerOptions.pinGrace == PIN_GRACE_NONE) {
+            pinUnlockedAt = 0L
+            pinUnlockedChannel = null
+        }
+        // "Every time" for movies and shows ends the unlock once the viewer leaves the title screens.
+        if (playerOptions.pinGrace == PIN_GRACE_NONE && target != Screen.OnDemand && target != Screen.Home && target != Screen.Search) {
+            unlockedTitles = emptyMap()
+        }
         if (target != Screen.Guide) previewBounds = null
         screen = target
     }
@@ -1050,7 +1112,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             pendingVod = item
             go(Screen.OnDemand)
         }
-        if (vodLocked(item)) askContentPin { openItem() } else openItem()
+        if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
     }
     val pendingLink = link ?: companionLink
     LaunchedEffect(pendingLink, loadedChannels, channelsLoading, channelError, settings.hasLiveSource) {
@@ -1341,233 +1403,236 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 .focusRestorer()
                 .focusGroup()
         ) {
-            when (screen) {
-                Screen.Welcome -> WelcomeScreen(
-                    busy = welcomeBusy,
-                    message = welcomeMessage,
-                    onReceived = { welcomeReceived(it) },
-                    onUseRemote = {
-                        settingsPane = SettingsPane.Live
-                        go(Screen.Settings)
-                    }
-                )
-                Screen.Live -> LiveTvScreen(
-                    channels = channels,
-                    index = index,
-                    player = live,
-                    guide = guide,
-                    favorites = favorites,
-                    recents = recents,
-                    group = channelGroup,
-                    onGroupChange = { channelGroup = it },
-                    loading = channelsLoading,
-                    error = channelError,
-                    canReplay = true,
-                    onMultiView = { go(Screen.Multi) },
-                    onRecord = { ch, program -> record(ch, program) },
-                    replaying = replay != null,
-                    onTune = { i -> channels.getOrNull(i)?.let { tuneTo(it) } },
-                    onStep = { stepChannel(it) },
-                    onToggleFavorite = toggleFavorite,
-                    onReplay = { ch, p -> startReplay(ch, p) },
-                    onReturnToLive = { returnToLive("Back to live") },
-                    onOpenGuide = { go(Screen.Guide) },
-                    onOpenHome = { go(Screen.Home) },
-                    onOpenSearch = { go(Screen.Search) },
-                    onLastChannel = { tuneToPrevious() },
-                    onExit = { go(Screen.Home) },
-                    showToast = showToast,
-                    locked = channelLocked,
-                    onUnlock = { askContentPin(null) },
-                    overlayOpen = overlayOpen,
-                    onReload = { channelReload++ },
-                    onOpenSettings = {
-                        settingsPane = SettingsPane.Live
-                        go(Screen.Settings)
-                    }
-                )
-                Screen.Home -> HomeScreen(
-                    nav = nav,
-                    channels = channels,
-                    current = current,
-                    guide = guide,
-                    favorites = favorites,
-                    recents = recents,
-                    shelves = shelves,
-                    hasLive = settings.hasLiveSource,
-                    loadingChannels = channelsLoading,
-                    channelError = channelError,
-                    onRetry = { channelReload++ },
-                    onWatch = { go(Screen.Live) },
-                    onGuide = { go(Screen.Guide) },
-                    onTune = { ch ->
-                        tuneTo(ch)
-                        go(Screen.Live)
-                    },
-                    onOpenVod = { item ->
-                        fun openItem() {
-                            vodOrigin = Screen.Home
-                            pendingVod = item
-                            go(Screen.OnDemand)
+            CompositionLocalProvider(LocalArtBlur provides artBlur) {
+                when (screen) {
+                    Screen.Welcome -> WelcomeScreen(
+                        busy = welcomeBusy,
+                        message = welcomeMessage,
+                        onReceived = { welcomeReceived(it) },
+                        onUseRemote = {
+                            settingsPane = SettingsPane.Live
+                            go(Screen.Settings)
                         }
-                        if (vodLocked(item)) askContentPin { openItem() } else openItem()
-                    },
-                    onSetUp = {
-                        settingsPane = SettingsPane.Live
-                        go(Screen.Settings)
-                    }
-                )
-                Screen.Guide -> GuideScreen(
-                    nav = nav,
-                    channels = channels,
-                    currentId = current?.id,
-                    favorites = favorites,
-                    recents = recents,
-                    guide = guide,
-                    loading = channelsLoading,
-                    group = channelGroup,
-                    onGroupChange = { channelGroup = it },
-                    onWatch = { ch ->
-                        tuneTo(ch)
-                        go(Screen.Live)
-                    },
-                    onReplay = { ch, program -> startReplay(ch, program) },
-                    onRemind = { ch, program -> remind(ch, program) },
-                    onRecord = { ch, program -> record(ch, program) },
-                    onToggleFavorite = toggleFavorite,
-                    onPreviewBounds = { previewBounds = it },
-                    showToast = showToast,
-                    guideRefreshing = guideRefreshing,
-                    onRefreshGuide = { refreshGuide() }
-                )
-                Screen.Multi -> MultiViewScreen(
-                    channels = channels,
-                    start = index,
-                    onExit = { ch ->
-                        tuneTo(ch)
-                        go(Screen.Live)
-                    },
-                    isLocked = { lockedNow(it) },
-                    resolve = { ch ->
-                        val portal = stalker
-                        when {
-                            ch.origin != "stalker" -> ch.streamUrl
-                            portal == null -> null
-                            else -> withContext(Dispatchers.IO) { runCatching { portal.resolveLink(ch.streamUrl) }.getOrNull() }
+                    )
+                    Screen.Live -> LiveTvScreen(
+                        channels = channels,
+                        index = index,
+                        player = live,
+                        guide = guide,
+                        favorites = favorites,
+                        recents = recents,
+                        group = channelGroup,
+                        onGroupChange = { channelGroup = it },
+                        loading = channelsLoading,
+                        error = channelError,
+                        canReplay = true,
+                        onMultiView = { go(Screen.Multi) },
+                        onRecord = { ch, program -> record(ch, program) },
+                        replaying = replay != null,
+                        onTune = { i -> channels.getOrNull(i)?.let { tuneTo(it) } },
+                        onPreview = { id -> previewId = id },
+                        onStep = { stepChannel(it) },
+                        onToggleFavorite = toggleFavorite,
+                        onReplay = { ch, p -> startReplay(ch, p) },
+                        onReturnToLive = { returnToLive("Back to live") },
+                        onOpenGuide = { go(Screen.Guide) },
+                        onOpenHome = { go(Screen.Home) },
+                        onOpenSearch = { go(Screen.Search) },
+                        onLastChannel = { tuneToPrevious() },
+                        onExit = { go(Screen.Home) },
+                        showToast = showToast,
+                        locked = channelLocked,
+                        onUnlock = { askContentPin(null, current?.id) },
+                        overlayOpen = overlayOpen,
+                        onReload = { channelReload++ },
+                        onOpenSettings = {
+                            settingsPane = SettingsPane.Live
+                            go(Screen.Settings)
                         }
-                    },
-                    onClose = { go(Screen.Live) }
-                )
-                Screen.OnDemand -> OnDemandScreen(
-                    nav = nav,
-                    settings = settings,
-                    jellyfinToken = jellyfinToken,
-                    jellyfinUserId = jellyfinUserId,
-                    shelves = shelves,
-                    userState = userState,
-                    pendingVod = pendingVod,
-                    onPendingConsumed = { pendingVod = null },
-                    onPlaybackEnded = { shelvesTick++ },
-                    onWatchedChanged = { shelvesTick++ },
-                    onLeaveDetail = {
-                        val back = vodOrigin
-                        vodOrigin = Screen.OnDemand
-                        if (back != Screen.OnDemand) go(back)
-                    },
-                    requireUnlock = { item, proceed -> if (vodLocked(item)) askContentPin(proceed) else proceed() }
-                )
-                Screen.Search -> SearchScreen(
-                    nav = nav,
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    channels = channels,
-                    favorites = favorites,
-                    guide = guide,
-                    settings = settings,
-                    onPlayChannel = { ch ->
-                        tuneTo(ch)
-                        go(Screen.Live)
-                    },
-                    onOpenProgramme = { ch, program -> startReplay(ch, program) },
-                    onOpenVod = { item ->
-                        fun openItem() {
-                            vodOrigin = Screen.Search
-                            pendingVod = item
-                            go(Screen.OnDemand)
+                    )
+                    Screen.Home -> HomeScreen(
+                        nav = nav,
+                        channels = channels,
+                        current = current,
+                        guide = guide,
+                        favorites = favorites,
+                        recents = recents,
+                        shelves = shelves,
+                        hasLive = settings.hasLiveSource,
+                        loadingChannels = channelsLoading,
+                        channelError = channelError,
+                        onRetry = { channelReload++ },
+                        onWatch = { go(Screen.Live) },
+                        onGuide = { go(Screen.Guide) },
+                        onTune = { ch ->
+                            tuneTo(ch)
+                            go(Screen.Live)
+                        },
+                        onOpenVod = { item ->
+                            fun openItem() {
+                                vodOrigin = Screen.Home
+                                pendingVod = item
+                                go(Screen.OnDemand)
+                            }
+                            if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
+                        },
+                        onSetUp = {
+                            settingsPane = SettingsPane.Live
+                            go(Screen.Settings)
                         }
-                        if (vodLocked(item)) askContentPin { openItem() } else openItem()
-                    }
-                )
-                Screen.Settings -> SettingsScreen(
-                    nav = nav,
-                    settings = settings,
-                    onSave = { updated ->
-                        store.save(updated)
-                        settings = updated
-                    },
-                    startPane = settingsPane,
-                    channelCount = channels.size,
-                    allChannels = loadedChannels,
-                    profiles = profiles,
-                    activeProfileId = profileId,
-                    onSwitchProfile = { switchProfile(it) },
-                    onAddProfile = { name ->
-                        profileStore.add(name)
-                        profiles = profileStore.profiles()
-                    },
-                    onRemoveProfile = { id ->
-                        val wasActive = id == profileId
-                        profileStore.remove(id)
-                        store.clearProfileJellyfin(id)
-                        profiles = profileStore.profiles()
-                        profileId = profileStore.active()
-                        if (wasActive) {
-                            contentUnlocked = false
-                            pinUnlockedAt = 0L
-                            pinUnlockedChannel = null
+                    )
+                    Screen.Guide -> GuideScreen(
+                        nav = nav,
+                        channels = channels,
+                        currentId = current?.id,
+                        favorites = favorites,
+                        recents = recents,
+                        guide = guide,
+                        loading = channelsLoading,
+                        group = channelGroup,
+                        onGroupChange = { channelGroup = it },
+                        onWatch = { ch ->
+                            tuneTo(ch)
+                            go(Screen.Live)
+                        },
+                        onReplay = { ch, program -> startReplay(ch, program) },
+                        onRemind = { ch, program -> remind(ch, program) },
+                        onRecord = { ch, program -> record(ch, program) },
+                        onToggleFavorite = toggleFavorite,
+                        onPreviewBounds = { previewBounds = it },
+                        showToast = showToast,
+                        guideRefreshing = guideRefreshing,
+                        onRefreshGuide = { refreshGuide() }
+                    )
+                    Screen.Multi -> MultiViewScreen(
+                        channels = channels,
+                        start = index,
+                        onExit = { ch ->
+                            tuneTo(ch)
+                            go(Screen.Live)
+                        },
+                        isLocked = { lockedNow(it) },
+                        resolve = { ch ->
+                            val portal = stalker
+                            when {
+                                ch.origin != "stalker" -> ch.streamUrl
+                                portal == null -> null
+                                else -> withContext(Dispatchers.IO) { runCatching { portal.resolveLink(ch.streamUrl) }.getOrNull() }
+                            }
+                        },
+                        onClose = { go(Screen.Live) }
+                    )
+                    Screen.OnDemand -> OnDemandScreen(
+                        nav = nav,
+                        settings = settings,
+                        jellyfinToken = jellyfinToken,
+                        jellyfinUserId = jellyfinUserId,
+                        shelves = shelves,
+                        userState = userState,
+                        pendingVod = pendingVod,
+                        onPendingConsumed = { pendingVod = null },
+                        onPlaybackEnded = { shelvesTick++ },
+                        onWatchedChanged = { shelvesTick++ },
+                        onLeaveDetail = {
+                            val back = vodOrigin
+                            vodOrigin = Screen.OnDemand
+                            if (back != Screen.OnDemand) go(back)
+                        },
+                        requireUnlock = { item, proceed -> if (vodLocked(item)) askContentPin(proceed, forTitle = vodKey(item)) else proceed() }
+                    )
+                    Screen.Search -> SearchScreen(
+                        nav = nav,
+                        query = searchQuery,
+                        onType = { key -> searchQuery = typedQuery(searchQuery, key) },
+                        channels = channels,
+                        favorites = favorites,
+                        guide = guide,
+                        settings = settings,
+                        onPlayChannel = { ch ->
+                            tuneTo(ch)
+                            go(Screen.Live)
+                        },
+                        onOpenProgramme = { ch, program -> startReplay(ch, program) },
+                        onOpenVod = { item ->
+                            fun openItem() {
+                                vodOrigin = Screen.Search
+                                pendingVod = item
+                                go(Screen.OnDemand)
+                            }
+                            if (vodLocked(item)) askContentPin({ openItem() }, forTitle = vodKey(item)) else openItem()
                         }
-                    },
-                    pinSet = pinSet,
-                    onSetPin = {
-                        pinError = null
-                        pinPurpose = PinPurpose.SET_NEW
-                    },
-                    onRemovePin = {
-                        pinError = null
-                        pinPurpose = PinPurpose.REMOVE
-                    },
-                    update = update,
-                    updateMessage = updateMessage,
-                    updateChecking = updateChecking,
-                    updateInstalling = updateInstalling,
-                    onCheckUpdate = { checkForUpdate(manual = true) },
-                    onInstallUpdate = { installUpdate(it) },
-                    lastCrash = lastCrash,
-                    onClearCrash = {
-                        CrashLog.clear(context)
-                        lastCrash = null
-                    },
-                    showToast = showToast,
-                    hiddenFilters = hiddenTerms.joinToString(","),
-                    onHiddenFilters = { value ->
-                        userState.setHiddenFilters(value)
-                        hiddenTerms = hiddenTermsOf(value)
-                    },
-                    guideRefreshing = guideRefreshing,
-                    onRefreshGuide = { refreshGuide() },
-                    onJellyfinSave = { saveJellyfin(it) },
-                    onBackupExportJson = { backupStore.backupJson() },
-                    onBackupRestoreJson = { json -> backupStore.restoreBackup(json) },
-                    onBackupExport = { uri -> backupStore.writeBackup(uri) },
-                    onBackupRestore = { uri -> backupStore.restoreBackup(uri) },
-                    vodCategories = vodCategories,
-                    jellyfinSignedIn = jellyfinSignedIn,
-                    pairedPhones = if (isTv) pairedPhones else null,
-                    onRemovePhone = { fingerprint ->
-                        companionPrefs?.removePaired(fingerprint)
-                        companionServer?.closeConnections(fingerprint)
-                    }
-                )
+                    )
+                    Screen.Settings -> SettingsScreen(
+                        nav = nav,
+                        settings = settings,
+                        onSave = { updated ->
+                            store.save(updated)
+                            settings = updated
+                        },
+                        startPane = settingsPane,
+                        channelCount = channels.size,
+                        allChannels = loadedChannels,
+                        profiles = profiles,
+                        activeProfileId = profileId,
+                        onSwitchProfile = { switchProfile(it) },
+                        onAddProfile = { name ->
+                            profileStore.add(name)
+                            profiles = profileStore.profiles()
+                        },
+                        onRemoveProfile = { id ->
+                            val wasActive = id == profileId
+                            profileStore.remove(id)
+                            store.clearProfileJellyfin(id)
+                            profiles = profileStore.profiles()
+                            profileId = profileStore.active()
+                            if (wasActive) {
+                                unlockedTitles = emptyMap()
+                                pinUnlockedAt = 0L
+                                pinUnlockedChannel = null
+                            }
+                        },
+                        pinSet = pinSet,
+                        onSetPin = {
+                            pinError = null
+                            pinPurpose = PinPurpose.SET_NEW
+                        },
+                        onRemovePin = {
+                            pinError = null
+                            pinPurpose = PinPurpose.REMOVE
+                        },
+                        update = update,
+                        updateMessage = updateMessage,
+                        updateChecking = updateChecking,
+                        updateInstalling = updateInstalling,
+                        onCheckUpdate = { checkForUpdate(manual = true) },
+                        onInstallUpdate = { installUpdate(it) },
+                        lastCrash = lastCrash,
+                        onClearCrash = {
+                            CrashLog.clear(context)
+                            lastCrash = null
+                        },
+                        showToast = showToast,
+                        hiddenFilters = hiddenTerms.joinToString(","),
+                        onHiddenFilters = { value ->
+                            userState.setHiddenFilters(value)
+                            hiddenTerms = hiddenTermsOf(value)
+                        },
+                        guideRefreshing = guideRefreshing,
+                        onRefreshGuide = { refreshGuide() },
+                        onJellyfinSave = { saveJellyfin(it) },
+                        onBackupExportJson = { backupStore.backupJson() },
+                        onBackupRestoreJson = { json -> backupStore.restoreBackup(json) },
+                        onBackupExport = { uri -> backupStore.writeBackup(uri) },
+                        onBackupRestore = { uri -> backupStore.restoreBackup(uri) },
+                        vodCategories = vodCategories,
+                        jellyfinSignedIn = jellyfinSignedIn,
+                        pairedPhones = if (isTv) pairedPhones else null,
+                        onRemovePhone = { fingerprint ->
+                            companionPrefs?.removePaired(fingerprint)
+                            companionServer?.closeConnections(fingerprint)
+                        }
+                    )
+                }
             }
         }
 
@@ -1637,9 +1702,27 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     subtitle = pinSubtitle("This is locked."),
                     onComplete = { entered ->
                         if (pinMatches(entered)) {
-                            contentUnlocked = true
-                            pinUnlockedAt = System.currentTimeMillis()
-                            pinUnlockedChannel = current?.id
+                            val title = pinForTitle
+                            if (title != null) {
+                                // A movie or show unlocks only itself, or the show as a whole. Under "Until a
+                                // different locked channel or title" a new title replaces the one before.
+                                // Timed grace still covers live TV as before, but "Every time" leaves live TV alone.
+                                val now = System.currentTimeMillis()
+                                unlockedTitles = if (playerOptions.pinGrace == PIN_GRACE_UNTIL_CLEAR) {
+                                    mapOf(title to now)
+                                } else {
+                                    unlockedTitles + (title to now)
+                                }
+                                if (playerOptions.pinGrace != PIN_GRACE_NONE) {
+                                    pinUnlockedAt = now
+                                    pinUnlockedChannel = current?.id
+                                }
+                            } else {
+                                pinUnlockedAt = System.currentTimeMillis()
+                                pinUnlockedChannel = pinForChannel ?: current?.id
+                            }
+                            pinForChannel = null
+                            pinForTitle = null
                             pinPurpose = PinPurpose.NONE
                             val next = afterUnlock
                             afterUnlock = null

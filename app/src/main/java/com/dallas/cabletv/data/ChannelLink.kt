@@ -96,7 +96,7 @@ private fun closestByName(channels: List<LiveChannel>, name: String): LiveChanne
         // The name as the provider sent it, and without a country prefix such as "US| ".
         var rank = Int.MAX_VALUE
         var length = Int.MAX_VALUE
-        for (candidate in listOf(ch.name, displayName(ch.name))) {
+        for (candidate in listOf(ch.providerName, displayName(ch.providerName))) {
             val folded = foldForSearch(candidate)
             val r = nameRank(folded, foldedWords(candidate), query, queryWords)
             if (r < rank || (r == rank && folded.length < length)) {

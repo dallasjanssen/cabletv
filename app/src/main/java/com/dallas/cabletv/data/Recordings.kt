@@ -127,6 +127,13 @@ class RecordingStore(private val root: File) {
     }
 }
 
+/**
+ * Scheduled recordings that have not started yet. One whose start has passed is in progress, or about to
+ * start, so it is left out: Cancel would not stop it.
+ */
+fun notStartedYet(items: List<ScheduledRecording>, nowMs: Long): List<ScheduledRecording> =
+    items.filter { it.start > nowMs }
+
 /** A scheduled showing that should be recording at [nowMs] and is not already done. */
 fun dueSchedule(items: List<ScheduledRecording>, nowMs: Long, finished: Set<String>): List<ScheduledRecording> =
     items.filter { it.id !in finished && nowMs >= it.start && nowMs < it.end }

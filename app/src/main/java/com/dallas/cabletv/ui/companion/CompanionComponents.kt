@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalView
@@ -125,13 +126,16 @@ fun LabeledField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     enabled: Boolean = true,
-    placeholder: String? = null
+    placeholder: String? = null,
+    /** Shown while the field is not focused, so a URL or login is not read out in full. Editing shows the real value. */
+    display: ((String) -> String)? = null
 ) {
     var shown by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     OutlinedTextField(
-        value = value,
+        value = if (display != null && !focused) display(value) else value,
         onValueChange = onValueChange,
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().onFocusChanged { focused = it.isFocused },
         enabled = enabled,
         textStyle = TvType.Body,
         label = { Text(label) },

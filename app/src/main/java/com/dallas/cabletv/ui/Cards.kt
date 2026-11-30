@@ -1,5 +1,6 @@
 package com.dallas.cabletv.ui
 
+import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -15,15 +16,40 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.VodItem
+
+/**
+ * Decides which movie and show artwork is blurred. CableApp provides it from the parental lock
+ * state, so the tiles, the details hero and the search results need no extra parameters.
+ */
+val LocalArtBlur = compositionLocalOf<(VodItem) -> Boolean> { { false } }
+
+/**
+ * Blurs a picture when [blurred] is true. Blur needs Android 12 (API 31) or later, so a dark
+ * scrim also covers the picture, which keeps it hidden on older TVs.
+ */
+fun Modifier.artBlur(blurred: Boolean): Modifier {
+    if (!blurred) return this
+    val scrim = if (Build.VERSION.SDK_INT >= 31) 0.35f else 0.85f
+    val layered = if (Build.VERSION.SDK_INT >= 31) blur(ART_BLUR_RADIUS) else this
+    return layered.drawWithContent {
+        drawContent()
+        drawRect(Color.Black.copy(alpha = scrim))
+    }
+}
+
+private val ART_BLUR_RADIUS = 24.dp
 
 /** A titled horizontal row of cards, as used on Home, Movies and Shows, and Search. */
 @Composable
@@ -95,6 +121,7 @@ fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -
 @Composable
 fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onFocus: ((Boolean) -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
+    val blurred = LocalArtBlur.current(item)
     Column(modifier.width(104.dp)) {
         Focusable(
             onClick = onClick,
@@ -111,7 +138,7 @@ fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
                 model = item.posterUrl.takeIf { it.isNotBlank() },
                 contentDescription = item.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().artBlur(blurred)
             )
             if (item.played) {
                 Icon(
@@ -127,7 +154,7 @@ fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(item.name, style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(cleanDisplayName(item.name), style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(vodSubtitle(item), style = TvType.Caption, color = Tv.Ink3, maxLines = 1)
     }
 }
@@ -136,6 +163,7 @@ fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
 @Composable
 fun ResumeCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onFocus: ((Boolean) -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
+    val blurred = LocalArtBlur.current(item)
     Column(modifier.width(168.dp)) {
         Focusable(
             onClick = onClick,
@@ -151,7 +179,7 @@ fun ResumeCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
                 model = (if (item.type == "Episode") item.posterUrl else item.backdropUrl ?: item.posterUrl).takeIf { it.isNotBlank() },
                 contentDescription = item.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().artBlur(blurred)
             )
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color(0xB3000000))))
             ProgressBar(
@@ -163,7 +191,7 @@ fun ResumeCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
             )
         }
         Spacer(Modifier.height(8.dp))
-        Text(item.seriesName ?: item.name, style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(cleanDisplayName(item.seriesName ?: item.name), style = TvType.SmallStrong, color = if (focused) Color.White else Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(resumeSubtitle(item), style = TvType.Caption, color = Tv.Ink3, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -207,6 +235,7 @@ fun resumeSubtitle(item: VodItem): String {
     } else {
         null
     }
-    val ep = episodeLabel(item)?.let { if (item.seriesName != null) "$it · ${item.name}" else it }
+    // The series is already the card's title, so the episode's own name is only a fallback for when it has no number.
+    val ep = episodeLabel(item) ?: item.name.takeIf { item.seriesName != null }
     return listOfNotNull(ep, left).joinToString(" · ").ifBlank { "Resume" }
 }

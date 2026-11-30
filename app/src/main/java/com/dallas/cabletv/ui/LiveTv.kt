@@ -50,6 +50,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.liveMediaItem
 import com.dallas.cabletv.data.ConnectionGate
 import com.dallas.cabletv.data.DebugLog
@@ -514,6 +515,7 @@ fun LiveTvScreen(
     canReplay: Boolean,
     replaying: Boolean,
     onTune: (Int) -> Unit,
+    onPreview: (String?) -> Unit,
     onStep: (Int) -> Unit,
     onToggleFavorite: (LiveChannel) -> Unit,
     onReplay: (LiveChannel, Program) -> Unit,
@@ -541,6 +543,8 @@ fun LiveTvScreen(
     var bannerTick by remember { mutableIntStateOf(1) }
     var showBanner by remember { mutableStateOf(false) }
     var digits by remember { mutableStateOf("") }
+    // A typed number that matched no channel. The overlay keeps it for a few seconds so the viewer can see why nothing tuned.
+    var missed by remember { mutableStateOf("") }
     var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var exitHint by remember { mutableStateOf(false) }
     var exitAt by remember { mutableLongStateOf(0L) }
@@ -555,6 +559,15 @@ fun LiveTvScreen(
     // With no channels to show, Try again and Settings take the remote instead of the screen.
     val emptyActions = channels.isEmpty() && !loading
 
+    // The channel the list highlights plays as a preview. OK keeps it. Any other way out of the list
+    // (Back, Right, the timeout, a key that changes panel) returns to the channel that was playing.
+    LaunchedEffect(panel) {
+        if (panel != LivePanel.Channels) onPreview(null)
+    }
+    DisposableEffect(Unit) {
+        onDispose { onPreview(null) }
+    }
+
     fun close() {
         panel = LivePanel.None
     }
@@ -563,6 +576,7 @@ fun LiveTvScreen(
         if (channels.isEmpty()) return
         onTune((newIndex + channels.size) % channels.size)
         digits = ""
+        missed = ""
         bannerTick++
     }
 
@@ -574,6 +588,7 @@ fun LiveTvScreen(
     }
 
     // Tunes to the typed number. OK and the fourth digit do this at once, otherwise a short pause does.
+    // A number with no channel tunes nothing. The overlay says so, in place of a toast.
     fun confirmDigits() {
         val typed = digits
         digits = ""
@@ -581,9 +596,10 @@ fun LiveTvScreen(
         val target = channels.indexOfFirst { it.number.toString() == typed }
         if (target >= 0) {
             panel = LivePanel.None
+            missed = ""
             tune(target)
         } else {
-            showToast("There is no channel $typed")
+            missed = typed
         }
     }
 
@@ -742,6 +758,13 @@ fun LiveTvScreen(
         confirmDigits()
     }
 
+    // A number that matched no channel leaves the overlay after a few seconds.
+    LaunchedEffect(missed) {
+        if (missed.isEmpty()) return@LaunchedEffect
+        delay(2_500)
+        missed = ""
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -793,6 +816,7 @@ fun LiveTvScreen(
                     else -> -1
                 }
                 if (digit >= 0 && panel != LivePanel.Tracks && channels.isNotEmpty()) {
+                    missed = ""
                     if (digits.length < 4) digits += digit.toString()
                     if (digits.length == 4) confirmDigits()
                     return@onPreviewKeyEvent true
@@ -1047,8 +1071,9 @@ fun LiveTvScreen(
             }
         }
 
-        if (digits.isNotEmpty()) {
-            val match = channels.firstOrNull { it.number.toString() == digits }
+        // Typed digits, and the channel they match. A number with no channel says so, and nothing tunes.
+        if (digits.isNotEmpty() || missed.isNotEmpty()) {
+            val match = if (digits.isNotEmpty()) channels.firstOrNull { it.number.toString() == digits } else null
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -1058,8 +1083,16 @@ fun LiveTvScreen(
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                Text(digits, style = TvType.Display.copy(fontSize = 38.sp), color = Tv.Accent)
-                Text(match?.name ?: "No channel $digits", style = TvType.Small, color = Tv.Ink2)
+                Text(digits.ifEmpty { missed }, style = TvType.Display.copy(fontSize = 38.sp), color = Tv.Accent)
+                Text(
+                    when {
+                        digits.isEmpty() -> "No channel $missed"
+                        match != null -> match.name
+                        else -> "No channel $digits"
+                    },
+                    style = TvType.Small,
+                    color = Tv.Ink2
+                )
             }
         }
 
@@ -1149,6 +1182,10 @@ fun LiveTvScreen(
                 onPick = {
                     close()
                     tune(it)
+                },
+                onHighlight = { i ->
+                    // The current channel needs no preview, so the picture stays on it.
+                    onPreview(channels.getOrNull(i)?.id?.takeIf { it != current?.id })
                 },
                 onClose = { close() }
             )
@@ -1360,7 +1397,7 @@ private fun OptionsBar(
                         Text(channel.name, style = TvType.Headline.copy(fontSize = 24.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
-                        if (isFavorite) "★ Favorite" else channel.group,
+                        if (isFavorite) "★ Favorite" else cleanDisplayName(channel.group),
                         style = TvType.SmallStrong,
                         color = if (isFavorite) Tv.Accent else Tv.Ink3,
                         maxLines = 1
@@ -1430,9 +1467,9 @@ private fun OptionsBar(
 }
 
 /**
- * The channel list over the left of the picture. The highlight moves without changing channel until
- * OK. The category at the top is shared with the guide. Left, or OK on the category, opens the list of
- * categories beside it.
+ * The channel list over the left of the picture. The highlighted channel plays as a preview through
+ * [onHighlight]. OK keeps it, and Back returns to the channel that was playing. The category at the top
+ * is shared with the guide. Left, or OK on the category, opens the list of categories beside it.
  */
 @Composable
 private fun ChannelListPanel(
@@ -1444,6 +1481,7 @@ private fun ChannelListPanel(
     group: String,
     onGroupChange: (String) -> Unit,
     onPick: (Int) -> Unit,
+    onHighlight: (Int) -> Unit,
     onClose: () -> Unit
 ) {
     var picking by remember { mutableStateOf(false) }
@@ -1538,7 +1576,8 @@ private fun ChannelListPanel(
                             Focusable(
                                 onClick = { onPick(i) },
                                 modifier = (if (pos == startPos) Modifier.focusRequester(start) else Modifier).fillMaxWidth(),
-                                shape = RoundedCornerShape(9.dp)
+                                shape = RoundedCornerShape(9.dp),
+                                onFocus = { focused -> if (focused) onHighlight(i) }
                             ) {
                                 Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Text(
@@ -1581,7 +1620,7 @@ private fun ReplayPanel(channel: LiveChannel, now: Program?, onPick: (Program) -
     val past by produceState<List<Program>>(emptyList(), channel.id, channel.archiveDays) {
         val day = 24L * 3_600_000L
         val days = if (channel.archiveDays > 0) channel.archiveDays.coerceAtMost(2) else 2
-        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.name) }
+        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.providerName) }
     }
     val items = listOfNotNull(now) + past
     val first = remember { FocusRequester() }

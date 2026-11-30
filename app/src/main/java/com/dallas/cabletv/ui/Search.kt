@@ -63,7 +63,8 @@ internal fun typedQuery(query: String, key: String): String = when (key) {
 fun SearchScreen(
     nav: NavActions,
     query: String,
-    onQueryChange: (String) -> Unit,
+    /** Applies one key ("a", "del", "clear") to the newest search text. Not a whole new string, so fast keys are not lost. */
+    onType: (String) -> Unit,
     channels: List<LiveChannel>,
     favorites: Set<String>,
     guide: GuideData,
@@ -137,11 +138,14 @@ fun SearchScreen(
     val matchVod = remember(current, online) {
         (current?.vod.orEmpty() + online).distinctBy(::vodKeyOf)
     }
-    val localPending = q.isNotEmpty() && current?.query != q
+    // Results count as current only when they were worked out for this text, this channel index and this catalogue.
+    // Anything else is still being searched, so "No matches" never shows for results from older inputs.
+    val localPending = q.isNotEmpty() &&
+        (current == null || current.query != q || current.index !== index || current.catalog !== catalog)
     val onlinePending = jellyfin != null && q.length >= 2 && onlineFor != q
     val favs = remember(channels, favorites) { channels.filter { it.id in favorites }.distinctBy { it.id } }
 
-    fun type(key: String) = onQueryChange(typedQuery(query, key))
+    fun type(key: String) = onType(key)
 
     TabScaffold(Tab.Search, nav, modifier = Modifier.background(Tv.Bg)) { narrow ->
         val side = gutter(narrow)
@@ -301,7 +305,7 @@ private fun buildChannelIndex(channels: List<LiveChannel>): ChannelIndex {
     val now = System.currentTimeMillis()
     val byKey = HashMap<String, MutableList<LiveChannel>>()
     for (ch in channels) {
-        val key = EpgCache.scheduleKey(ch.epgId, ch.name, now) ?: continue
+        val key = EpgCache.scheduleKey(ch.epgId, ch.providerName, now) ?: continue
         byKey.getOrPut(key) { mutableListOf() }.add(ch)
     }
     return ChannelIndex(channels, channels.map { foldForSearch(it.name) }, byKey)
@@ -309,6 +313,8 @@ private fun buildChannelIndex(channels: List<LiveChannel>): ChannelIndex {
 
 private class SearchResults(
     val query: String,
+    val index: ChannelIndex,
+    val catalog: List<VodItem>,
     val channels: List<LiveChannel>,
     val shows: List<Pair<LiveChannel, Program>>,
     val vod: List<VodItem>
@@ -340,7 +346,7 @@ private fun runSearch(q: String, index: ChannelIndex, catalog: List<VodItem>): S
     } else {
         catalog.asSequence().filter { matcher.matches(it.name) }.distinctBy(::vodKeyOf).take(MAX_RESULTS).toList()
     }
-    return SearchResults(q, channels, shows, vod)
+    return SearchResults(q, index, catalog, channels, shows, vod)
 }
 
 /** The provider's movies and series, kept for half an hour per login for the life of the app. */

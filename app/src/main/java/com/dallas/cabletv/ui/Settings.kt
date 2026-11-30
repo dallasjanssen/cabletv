@@ -44,6 +44,8 @@ import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.HomeAssistantReporter
+import com.dallas.cabletv.data.displayHost
+import com.dallas.cabletv.data.maskedLogin
 import com.dallas.cabletv.data.friendlyError
 import com.dallas.cabletv.data.isWebhookUrl
 import com.dallas.cabletv.data.normalizeWebhookUrl
@@ -62,6 +64,8 @@ import com.dallas.cabletv.data.XtreamClient
 import com.dallas.cabletv.data.companion.server.PairedPhone
 import com.dallas.cabletv.data.ChannelFilter
 import com.dallas.cabletv.data.Recording
+import com.dallas.cabletv.data.ScheduledRecording
+import com.dallas.cabletv.data.notStartedYet
 import com.dallas.cabletv.data.channelFilters
 import com.dallas.cabletv.data.channelMatches
 import com.dallas.cabletv.data.normalizeStalkerMac
@@ -775,12 +779,12 @@ private fun LivePane(
     }
     Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Server", drafts.xs, placeholder = "http://example.com:8080") { drafts.xs = it }
-        SettingsField("Username", drafts.xu) { drafts.xu = it }
+        SettingsField("Server", drafts.xs, placeholder = "http://example.com:8080", display = ::displayHost) { drafts.xs = it }
+        SettingsField("Username", drafts.xu, display = ::maskedLogin) { drafts.xu = it }
         SettingsField("Password", drafts.xp, secret = true) { drafts.xp = it }
-        SettingsField("Playlist link", drafts.m3u, placeholder = "Optional, kept alongside a login") { drafts.m3u = it }
-        SettingsField("Guide URL", drafts.epg, placeholder = "https://example.com/epg.xml") { drafts.epg = it }
-        SettingsField("Stalker portal", drafts.su, placeholder = "http://portal.example/stalker_portal") { drafts.su = it }
+        SettingsField("Playlist link", drafts.m3u, placeholder = "Optional, kept alongside a login", display = ::displayHost) { drafts.m3u = it }
+        SettingsField("Guide URL", drafts.epg, placeholder = "https://example.com/epg.xml", display = ::displayHost) { drafts.epg = it }
+        SettingsField("Stalker portal", drafts.su, placeholder = "http://portal.example/stalker_portal", display = ::displayHost) { drafts.su = it }
         SettingsField("MAC address", drafts.sm, placeholder = "00:1A:79:00:00:00") { drafts.sm = it }
     }
     if (settings.subscriptionExpiryMs > 0L && settings.hasXtream) {
@@ -824,8 +828,8 @@ private fun LibraryPane(
     if (signedIn) StatusChip("Signed in to Jellyfin", ok = true) else StatusChip("Jellyfin is not set up", ok = false)
     Spacer(Modifier.height(12.dp))
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Jellyfin server", drafts.js, placeholder = "http://192.168.1.20:8096") { drafts.js = it }
-        SettingsField("Username", drafts.ju, placeholder = if (signedIn) "Only to sign in again" else "") { drafts.ju = it }
+        SettingsField("Jellyfin server", drafts.js, placeholder = "http://192.168.1.20:8096", display = ::displayHost) { drafts.js = it }
+        SettingsField("Username", drafts.ju, placeholder = if (signedIn) "Only to sign in again" else "", display = ::maskedLogin) { drafts.ju = it }
         SettingsField("Password", drafts.jp, secret = true, placeholder = "Used once, never stored") { drafts.jp = it }
     }
     Spacer(Modifier.height(14.dp))
@@ -932,11 +936,6 @@ private fun ChannelsPane(
             }
             if (matches.size > 40) {
                 item(key = "find-more") { Message("Keep typing to see a shorter list.") }
-            }
-        }
-        item(key = "strip") {
-            SwitchRow("Show names without country codes", "UK| News becomes News", settings.stripPrefixes) {
-                onSave(settings.copy(stripPrefixes = !settings.stripPrefixes))
             }
         }
         item(key = "player") {
@@ -1203,7 +1202,7 @@ private fun BackupPane(
     Spacer(Modifier.height(14.dp))
     SettingsNote("Paste a link that starts with http:// or https://. The backup is downloaded and restored here.")
     Spacer(Modifier.height(8.dp))
-    SettingsField("Backup link", link, placeholder = "https://example.com/backup.json") { link = it }
+    SettingsField("Backup link", link, placeholder = "https://example.com/backup.json", display = ::displayHost) { link = it }
     Spacer(Modifier.height(10.dp))
     PillButton(if (busy) "Working" else "Restore from link", { onRestoreLink(link) }, icon = TvIcons.Download, enabled = !busy)
     Message(message)
@@ -1237,7 +1236,11 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
     val player = rememberPlayerOptionsEditor()
     // A damaged recordings file must not take the pane down with it.
     fun load(): List<Recording> = runCatching { RecordingStore(context.filesDir).list() }.getOrDefault(emptyList())
+    fun loadScheduled(): List<ScheduledRecording> = runCatching {
+        notStartedYet(RecordingStore(context.filesDir).schedule(), System.currentTimeMillis())
+    }.getOrDefault(emptyList())
     var items by remember { mutableStateOf(load()) }
+    var scheduled by remember { mutableStateOf(loadScheduled()) }
     var recordingNow by remember { mutableStateOf(RecordingService.isBusy()) }
     var recordingTitle by remember { mutableStateOf(if (recordingNow) RecordingService.currentTitle() else null) }
     var stopFocused by remember { mutableStateOf(false) }
@@ -1247,11 +1250,14 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
         while (true) {
             val busy = RecordingService.isBusy()
             recordingTitle = if (busy) RecordingService.currentTitle() else null
+            // A scheduled recording leaves this list once its start has passed, so the list is read each tick.
+            scheduled = loadScheduled()
             if (recordingNow && !busy) {
                 // It just finished, so its file is in the list now. The Stop button goes away.
                 val hadFocus = stopFocused
                 recordingNow = false
                 items = load()
+                scheduled = loadScheduled()
                 if (hadFocus) {
                     withFrameNanos { }
                     if (runCatching { firstDelete.requestFocus() }.isFailure) runCatching { fallbackFocus.requestFocus() }
@@ -1296,8 +1302,27 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
             player.update { it.copy(reminderWakesDevice = !it.reminderWakesDevice) }
         }
     }
+    // Scheduled recordings that have not started. Each can be cancelled here before it starts.
+    if (scheduled.isNotEmpty()) {
+        SectionLabel("Scheduled")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            scheduled.forEach { item ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = TvType.BodyStrong, maxLines = 1)
+                        Text("${item.channelName}, from ${formatTime(item.start)}", style = TvType.Caption, color = Tv.Ink3)
+                    }
+                    PillButton("Cancel", {
+                        runCatching { RecordingStore(context.filesDir).removeSchedule(item.id) }
+                        scheduled = loadScheduled()
+                    })
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+    }
     if (items.isEmpty()) {
-        if (!recordingNow) Message("Nothing recorded yet. Pick a show in the guide and choose Record.")
+        if (!recordingNow && scheduled.isEmpty()) Message("Nothing recorded yet. Pick a show in the guide and choose Record.")
         return
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1378,7 +1403,7 @@ private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Setti
     )
     StatusChip(if (connected) "Telling Home Assistant what is playing" else "Not set up", ok = connected)
     Spacer(Modifier.height(12.dp))
-    SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...") { drafts.ha = it }
+    SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...", display = ::displayHost) { drafts.ha = it }
     Spacer(Modifier.height(14.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         PillButton("Save", { save() }, icon = TvIcons.Check)
@@ -1532,6 +1557,8 @@ fun SettingsField(
     value: String,
     secret: Boolean = false,
     placeholder: String = "",
+    /** How the row shows the value when it is not being edited. Editing always shows the full value. */
+    display: ((String) -> String)? = null,
     onEditingFinished: (() -> Unit)? = null,
     onChange: (String) -> Unit
 ) {
@@ -1586,6 +1613,7 @@ fun SettingsField(
                     when {
                         value.isEmpty() -> placeholder.ifEmpty { "Not set" }
                         secret -> "•".repeat(value.length.coerceAtMost(16))
+                        display != null -> display(value)
                         else -> value
                     },
                     style = if (value.isEmpty()) TvType.Small else TvType.BodyStrong,

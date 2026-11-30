@@ -19,7 +19,12 @@ data class LiveChannel(
     /** Playlist catch-up template, when the channel has one. */
     val catchupSource: String? = null,
     /** Where the channel was loaded from: xtream, playlist, or stalker. */
-    val origin: String = "xtream"
+    val origin: String = "xtream",
+    /**
+     * The name the provider sent. Guide matching, locks and channel links use it. [name] is the
+     * cleaned display name, which only the screens show.
+     */
+    val providerName: String = name
 )
 
 data class Program(
@@ -120,3 +125,25 @@ fun isLocked(name: String, group: String, terms: List<String>, pinSet: Boolean):
         LiveChannel(id = "", number = 0, name = name, logo = null, group = group, streamUrl = "", epgId = null),
         terms
     )
+
+/**
+ * A movie or show category that marks adult titles, such as "Adult" or "XXX". The providers and
+ * Jellyfin give no rating field, so the category name is the flag.
+ */
+fun isAdultCategory(category: String): Boolean {
+    val c = category.lowercase()
+    return "adult" in c || "xxx" in c
+}
+
+/**
+ * A movie or show is flagged when a PIN is set and either its category is adult, or its name,
+ * category or show name matches a parental lock term. A flagged title is blurred on every tile and
+ * hero, and it asks for the PIN before it opens. Whether the viewer has already entered the PIN is
+ * the caller's check, so the blur and the lock always use this same flag.
+ */
+fun isFlaggedVod(item: VodItem, terms: List<String>, pinSet: Boolean): Boolean {
+    if (!pinSet) return false
+    if (isAdultCategory(item.category)) return true
+    return isLocked(item.name, item.category, terms, pinSet) ||
+        item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
+}
