@@ -494,9 +494,9 @@ object EpgCache {
     /**
      * The only shift applied to listings read from the database. [schedule] and [nowNext] both use it,
      * so the grid and now/next cannot move a programme by different amounts. An offset of 0 returns
-     * the same list.
+     * the same list. Overlaps are resolved first, so the grid and now/next name the same show.
      */
-    private fun shown(rows: List<Program>): List<Program> = applyGuideOffset(rows, guideOffsetMinutes())
+    private fun shown(rows: List<Program>): List<Program> = applyGuideOffset(withoutOverlaps(rows), guideOffsetMinutes())
 
     /** Listings from outside the database, such as the provider's short now-and-next, use the same shift. */
     fun forDisplay(programs: List<Program>): List<Program> = shown(programs)
@@ -755,6 +755,25 @@ internal fun buildEpgAliases(ids: Set<String>, names: List<Pair<String, String>>
     ids.forEach { add(it, it) }
     names.forEach { (name, id) -> add(name, id) }
     return aliases
+}
+
+/**
+ * Trims each programme so it ends where the next one starts, and drops any with no time left. Feeds merged into
+ * one guide can overlap on a channel (two shows that both cover 7 to 9 PM, for example). Trimming leaves one show
+ * at each moment, so the grid and now/next name the same programme. The later-starting show wins the overlap.
+ * Where two programmes start at the same time, the first one listed is kept.
+ */
+internal fun withoutOverlaps(programs: List<Program>): List<Program> {
+    val sorted = programs.filter { it.end > it.start }.sortedBy { it.start }
+    val distinct = ArrayList<Program>(sorted.size)
+    for (p in sorted) if (distinct.isEmpty() || distinct.last().start != p.start) distinct += p
+    val out = ArrayList<Program>(distinct.size)
+    for (i in distinct.indices) {
+        val p = distinct[i]
+        val end = minOf(p.end, distinct.getOrNull(i + 1)?.start ?: p.end)
+        out += if (end == p.end) p else p.copy(end = end)
+    }
+    return out
 }
 
 /** The id's listings, unless they miss the current show and the name's listings have it. */
