@@ -18,6 +18,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.dallas.cabletv.data.displayHost
+import com.dallas.cabletv.data.maskedLogin
 import com.dallas.cabletv.data.companion.client.ChannelSettings
 import com.dallas.cabletv.data.companion.client.LibrarySettings
 import com.dallas.cabletv.data.companion.client.LineupSummary
@@ -96,12 +98,12 @@ private fun LiveSection(live: LiveSettings, result: SectionResult?, onSave: (JSO
     var mac by remember(live) { mutableStateOf(live.stalkerMac) }
     SectionCard("Live TV") {
         StatusChip(if (live.connected) "Connected, ${live.channelCount} channels" else "Not set up", live.connected)
-        LabeledField("Server", server, { server = it }, keyboardType = KeyboardType.Uri)
-        LabeledField("Username", user, { user = it })
+        LabeledField("Server", server, { server = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
+        LabeledField("Username", user, { user = it }, display = ::maskedLogin)
         LabeledField("Password", pass, { pass = it }, secret = true)
-        LabeledField("Playlist address (M3U)", playlist, { playlist = it }, keyboardType = KeyboardType.Uri)
-        LabeledField("Guide address (XMLTV)", guide, { guide = it }, keyboardType = KeyboardType.Uri)
-        LabeledField("Stalker portal", portal, { portal = it }, keyboardType = KeyboardType.Uri)
+        LabeledField("Playlist address (M3U)", playlist, { playlist = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
+        LabeledField("Guide address (XMLTV)", guide, { guide = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
+        LabeledField("Stalker portal", portal, { portal = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
         LabeledField("Stalker MAC address", mac, { mac = it })
         PrimaryButton(
             if (result?.busy == true) "Checking..." else "Check and save",
@@ -121,7 +123,7 @@ private fun LibrarySection(library: LibrarySettings, result: SectionResult?, onS
     SectionCard("Movies & Shows") {
         StatusChip(if (library.signedIn) "Signed in" else "Not signed in", library.signedIn)
         if (library.signedIn) {
-            if (library.server.isNotBlank()) Text(library.server, style = TvType.Small, color = Tv.Ink2)
+            if (library.server.isNotBlank()) Text(displayHost(library.server), style = TvType.Small, color = Tv.Ink2)
             SecondaryButton(
                 if (result?.busy == true) "Signing out..." else "Sign out",
                 onClick = { onSave(SettingsChanges.librarySignOut()) },
@@ -129,8 +131,8 @@ private fun LibrarySection(library: LibrarySettings, result: SectionResult?, onS
                 enabled = result?.busy != true
             )
         } else {
-            LabeledField("Jellyfin server", server, { server = it }, keyboardType = KeyboardType.Uri)
-            LabeledField("Username", user, { user = it })
+            LabeledField("Jellyfin server", server, { server = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
+            LabeledField("Username", user, { user = it }, display = ::maskedLogin)
             LabeledField("Password", pass, { pass = it }, secret = true)
             PrimaryButton(
                 if (result?.busy == true) "Signing in..." else "Sign in",
@@ -168,7 +170,7 @@ private fun WebhookSection(webhook: String, result: SectionResult?, onSave: (JSO
     var url by remember(webhook) { mutableStateOf(webhook) }
     SectionCard("Home Assistant") {
         Text("The TV sends what is playing to this webhook address. Leave it empty to turn that off.", style = TvType.Small, color = Tv.Ink2)
-        LabeledField("Webhook address", url, { url = it }, keyboardType = KeyboardType.Uri)
+        LabeledField("Webhook address", url, { url = it }, keyboardType = KeyboardType.Uri, display = ::displayHost)
         PrimaryButton(
             if (result?.busy == true) "Saving..." else "Save",
             onClick = { onSave(SettingsChanges.webhook(url)) },

@@ -264,6 +264,20 @@ internal fun PinGraceRow(grace: String, onGrace: (String) -> Unit) {
     ChoiceRow("A correct PIN lasts", pinGraceChoices, grace, onGrace)
 }
 
+/** A switch with one plain line under it that says what the setting does. */
+@Composable
+internal fun ToggleNote(label: String, note: String, checked: Boolean, onToggle: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SwitchRow(label, null, checked, onToggle)
+        Text(
+            note,
+            style = TvType.Small,
+            color = Tv.Ink2,
+            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp).widthIn(max = 640.dp)
+        )
+    }
+}
+
 @Composable
 internal fun PicturePane() {
     val editor = rememberPlayerOptionsEditor()
@@ -279,38 +293,85 @@ internal fun PicturePane() {
         }
 
         SectionLabel("Picture and sound", Modifier.padding(top = 16.dp))
-        SwitchRow("Software video decoder", null, options.softwareVideoDecoder) {
-            editor.update { it.copy(softwareVideoDecoder = !it.softwareVideoDecoder) }
-        }
-        SwitchRow("Software audio decoder", null, options.softwareAudioDecoder) {
-            editor.update { it.copy(softwareAudioDecoder = !it.softwareAudioDecoder) }
-        }
-        SwitchRow("Audio passthrough", null, options.audioPassthrough) {
-            editor.update { it.copy(audioPassthrough = !it.audioPassthrough) }
-        }
-        SwitchRow("Tunneled playback", null, options.tunneledPlayback) {
-            editor.update { it.copy(tunneledPlayback = !it.tunneledPlayback) }
-        }
-        SwitchRow("Amlogic picture fix", null, options.amlogicFix) {
-            editor.update { it.copy(amlogicFix = !it.amlogicFix) }
-        }
-        SwitchRow("Auto frame rate", null, options.autoFrameRate) {
-            editor.update { it.copy(autoFrameRate = !it.autoFrameRate) }
-        }
-        SwitchRow("Only 50 and 60 fps", null, options.afrFilmRatesOnly) {
-            editor.update { it.copy(afrFilmRatesOnly = !it.afrFilmRatesOnly) }
-        }
-        SwitchRow("Match screen resolution", null, options.switchResolution) {
-            editor.update { it.copy(switchResolution = !it.switchResolution) }
-        }
-        SwitchRow("Black frame while changing channel", null, options.blackFrameOnZap) {
+        ToggleNote(
+            "Black frame while changing channel",
+            "Shows a black screen between channels instead of the last picture.",
+            options.blackFrameOnZap
+        ) {
             editor.update { it.copy(blackFrameOnZap = !it.blackFrameOnZap) }
         }
-        SwitchRow("Second Back press to exit", null, options.doubleBackToExit) {
+        ToggleNote(
+            "Second Back press to exit",
+            "Back asks you to press it again before leaving the app, so one stray press does not close it.",
+            options.doubleBackToExit
+        ) {
             editor.update { it.copy(doubleBackToExit = !it.doubleBackToExit) }
         }
-        SwitchRow("Picture-in-picture when leaving", null, options.pipOnHome) {
+        ToggleNote(
+            "Picture-in-picture when leaving",
+            "Keeps a small picture running in the corner when you press Home during live TV.",
+            options.pipOnHome
+        ) {
             editor.update { it.copy(pipOnHome = !it.pipOnHome) }
+        }
+
+        SectionLabel("Advanced", Modifier.padding(top = 16.dp))
+        SettingsNote("For a TV that stutters, shows the wrong frame rate, or has no sound on some channels. Most TVs work with these left as they are.")
+        ToggleNote(
+            "Software video decoder",
+            "Uses the software video decoder instead of the TV chip. Slower, but can fix a broken picture.",
+            options.softwareVideoDecoder
+        ) {
+            editor.update { it.copy(softwareVideoDecoder = !it.softwareVideoDecoder) }
+        }
+        ToggleNote(
+            "Software audio decoder",
+            "Uses the software audio decoder. Try it if a channel has no sound.",
+            options.softwareAudioDecoder
+        ) {
+            editor.update { it.copy(softwareAudioDecoder = !it.softwareAudioDecoder) }
+        }
+        ToggleNote(
+            "Audio passthrough",
+            "Sends sound to a receiver or soundbar untouched. Needs a receiver that supports it.",
+            options.audioPassthrough
+        ) {
+            editor.update { it.copy(audioPassthrough = !it.audioPassthrough) }
+        }
+        ToggleNote(
+            "Tunneled playback",
+            "Lets the TV chip handle the picture directly. Can help smoothness on some TVs.",
+            options.tunneledPlayback
+        ) {
+            editor.update { it.copy(tunneledPlayback = !it.tunneledPlayback) }
+        }
+        ToggleNote(
+            "Amlogic picture fix",
+            "For Amlogic boxes that stutter. Skips the video decoders made for that chip.",
+            options.amlogicFix
+        ) {
+            editor.update { it.copy(amlogicFix = !it.amlogicFix) }
+        }
+        ToggleNote(
+            "Auto frame rate",
+            "Changes the screen refresh rate to match the video, so motion looks smooth. The screen may flicker when it changes.",
+            options.autoFrameRate
+        ) {
+            editor.update { it.copy(autoFrameRate = !it.autoFrameRate) }
+        }
+        ToggleNote(
+            "Only 50 and 60 fps",
+            "With auto frame rate on, only change the screen for 50 and 60 fps video, which is usually sports and live shows.",
+            options.afrFilmRatesOnly
+        ) {
+            editor.update { it.copy(afrFilmRatesOnly = !it.afrFilmRatesOnly) }
+        }
+        ToggleNote(
+            "Match screen resolution",
+            "Keeps the screen at its current resolution and only picks a refresh rate at that size. The resolution itself does not change.",
+            options.switchResolution
+        ) {
+            editor.update { it.copy(switchResolution = !it.switchResolution) }
         }
 
         SectionLabel("Network and timing", Modifier.padding(top = 16.dp))
