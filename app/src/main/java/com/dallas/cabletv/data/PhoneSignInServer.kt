@@ -290,9 +290,6 @@ class PhoneSignInServer(
         fun escAttr(text: String): String =
             text.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
         fun value(key: String): String = escAttr(values[key].orEmpty())
-        val strip = values["strip"]?.let {
-            it == "1" || it.equals("true", ignoreCase = true) || it.equals("on", ignoreCase = true)
-        } == true
         val backupSection = if (!backupEnabled) "" else """
           <h2>Backup and restore</h2>
           <p>Download a full backup, or upload one from this phone.</p>
@@ -367,8 +364,6 @@ class PhoneSignInServer(
           <h2>Customizations</h2>
           <label>Hidden channel groups (comma separated)<input name="hidden" autocapitalize="off" autocorrect="off" value="${value("hidden")}"></label>
           <label>Locked groups and categories (comma separated)<input name="locked" autocapitalize="off" autocorrect="off" value="${value("locked")}"></label>
-          <input type="hidden" name="strip" value="0">
-          <label><input type="checkbox" name="strip" value="1" ${if (strip) "checked" else ""}>Show channel names without country prefixes</label>
           <h2>Home Assistant (optional)</h2>
           <p>The URL of an automation's Webhook trigger. The TV sends it what is playing. Leave it empty to turn this off.</p>
           <label>Webhook URL<input name="ha" autocapitalize="off" autocorrect="off" placeholder="http://homeassistant.local:8123/api/webhook/..." value="${value("ha")}"></label>
