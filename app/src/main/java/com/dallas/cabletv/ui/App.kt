@@ -90,7 +90,7 @@ import com.dallas.cabletv.data.StalkerClient
 import com.dallas.cabletv.data.StreamCredentials
 import com.dallas.cabletv.data.UserStateStore
 import com.dallas.cabletv.data.VodItem
-import com.dallas.cabletv.data.isArtBlurred
+import com.dallas.cabletv.data.isFlaggedVod
 import com.dallas.cabletv.data.XtreamClient
 import com.dallas.cabletv.data.companion.isTelevision
 import com.dallas.cabletv.data.companion.server.AppCompanionBackend
@@ -519,18 +519,16 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         return true
     }
 
-    // A title is locked by its own name, its category, or the show it belongs to.
+    // A title asks for the PIN when it is flagged (see isFlaggedVod) and the PIN has not been entered
+    // this session. The same check drives the artwork blur, so a blurred title always asks first.
     fun vodLocked(item: VodItem): Boolean {
         if (contentUnlocked) return false
-        val terms = settings.lockedTerms
-        return isLocked(item.name, item.category, terms, pinSet) ||
-            item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
+        return isFlaggedVod(item, settings.lockedTerms, pinSet)
     }
 
-    // Artwork is blurred for flagged titles until the PIN is entered this session. Read by the tiles and heroes.
+    // Artwork is blurred exactly where vodLocked asks for the PIN. Read by the tiles and heroes.
     val artBlur: (VodItem) -> Boolean = remember(pinSet, contentUnlocked, settings.lockedFilters) {
-        val terms = settings.lockedTerms
-        val check: (VodItem) -> Boolean = { item -> isArtBlurred(item, terms, pinSet, contentUnlocked) }
+        val check: (VodItem) -> Boolean = { item -> vodLocked(item) }
         check
     }
 

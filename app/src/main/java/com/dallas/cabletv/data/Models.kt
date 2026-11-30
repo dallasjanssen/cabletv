@@ -131,12 +131,13 @@ fun isAdultCategory(category: String): Boolean {
 }
 
 /**
- * True when a title's artwork is blurred: a PIN is set, it has not been entered this session, and
- * the title is flagged. Flagged means its category is adult, or its name, category or show name
- * matches a parental lock term (the same rule that asks for the PIN before it plays).
+ * A movie or show is flagged when a PIN is set and either its category is adult, or its name,
+ * category or show name matches a parental lock term. A flagged title is blurred on every tile and
+ * hero, and it asks for the PIN before it opens. Whether the viewer has already entered the PIN is
+ * the caller's check, so the blur and the lock always use this same flag.
  */
-fun isArtBlurred(item: VodItem, terms: List<String>, pinSet: Boolean, unlocked: Boolean): Boolean {
-    if (!pinSet || unlocked) return false
+fun isFlaggedVod(item: VodItem, terms: List<String>, pinSet: Boolean): Boolean {
+    if (!pinSet) return false
     if (isAdultCategory(item.category)) return true
     return isLocked(item.name, item.category, terms, pinSet) ||
         item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true

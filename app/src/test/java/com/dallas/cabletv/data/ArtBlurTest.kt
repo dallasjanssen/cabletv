@@ -12,28 +12,24 @@ class ArtBlurTest {
     )
 
     @Test
-    fun noLockMeansNoBlur() {
-        assertFalse(isArtBlurred(vod("Film", "Adult"), listOf("ADULT"), pinSet = false, unlocked = false))
+    fun noPinMeansNothingIsFlagged() {
+        assertFalse(isFlaggedVod(vod("Film", "Adult"), listOf("ADULT"), pinSet = false))
+        assertFalse(isFlaggedVod(vod("Kids Show"), listOf("KIDS"), pinSet = false))
     }
 
     @Test
-    fun enteredPinRemovesBlur() {
-        assertFalse(isArtBlurred(vod("Film", "Adult"), listOf("ADULT"), pinSet = true, unlocked = true))
-    }
-
-    @Test
-    fun adultCategoryIsFlagged() {
-        assertTrue(isArtBlurred(vod("Film", "Adult Movies"), emptyList(), pinSet = true, unlocked = false))
-        assertTrue(isArtBlurred(vod("Film", "xxx"), emptyList(), pinSet = true, unlocked = false))
-        assertFalse(isArtBlurred(vod("Film", "Drama"), emptyList(), pinSet = true, unlocked = false))
+    fun adultCategoryIsFlaggedWithPin() {
+        assertTrue(isFlaggedVod(vod("Film", "Adult Movies"), emptyList(), pinSet = true))
+        assertTrue(isFlaggedVod(vod("Film", "xxx"), emptyList(), pinSet = true))
+        assertFalse(isFlaggedVod(vod("Film", "Drama"), emptyList(), pinSet = true))
     }
 
     @Test
     fun lockTermMatchesNameCategoryOrShow() {
         val terms = listOf("KIDS")
-        assertTrue(isArtBlurred(vod("Kids Show"), terms, pinSet = true, unlocked = false))
-        assertTrue(isArtBlurred(vod("Film", "Kids"), terms, pinSet = true, unlocked = false))
-        assertTrue(isArtBlurred(vod("Episode 1", "Drama", seriesName = "Kids Show"), terms, pinSet = true, unlocked = false))
-        assertFalse(isArtBlurred(vod("Film", "Drama"), terms, pinSet = true, unlocked = false))
+        assertTrue(isFlaggedVod(vod("Kids Show"), terms, pinSet = true))
+        assertTrue(isFlaggedVod(vod("Film", "Kids"), terms, pinSet = true))
+        assertTrue(isFlaggedVod(vod("Episode 1", "Drama", seriesName = "Kids Show"), terms, pinSet = true))
+        assertFalse(isFlaggedVod(vod("Film", "Drama"), terms, pinSet = true))
     }
 }
