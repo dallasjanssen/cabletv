@@ -44,7 +44,9 @@ import com.dallas.cabletv.data.PlayerOptionsStore
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.WatchStats
 import com.dallas.cabletv.data.guideSelection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.TimeZone
 
 private const val SLOT = 30 * 60_000L
@@ -149,8 +151,10 @@ fun GuideScreen(
     }
     @Suppress("UNUSED_VARIABLE") val epgVersion = guide.version
     // Entries that end before they start turn up in real feeds. They are skipped so cells never get a negative width.
-    fun programsOf(ch: LiveChannel): List<Program> = guide.schedule(ch).filter { it.end > it.start }.ifEmpty { listOf(NO_INFO) }
-    fun cellsOf(ch: LiveChannel): List<GuideCell> = guideCells(programsOf(ch))
+    // Null while the row's listings are read in the background. Its cells stay empty until they arrive.
+    fun programsOf(ch: LiveChannel): List<Program>? =
+        guide.scheduleForRow(ch)?.filter { it.end > it.start }?.ifEmpty { listOf(NO_INFO) }
+    fun cellsOf(ch: LiveChannel): List<GuideCell> = programsOf(ch)?.let { guideCells(it) }.orEmpty()
 
     val now = rememberNow(30_000L)
     // Half hours on the local clock, so a zone 45 minutes off the hour still reads :00 and :30.
@@ -420,7 +424,7 @@ fun GuideScreen(
             ) {
                 // Details of whatever is highlighted, with the live preview beside it.
                 val headCh = rows.getOrNull(focus.row)
-                val headProgram = headCh?.let { c -> programsOf(c).firstOrNull { it.start == focus.start } ?: guide.nowNext(c)?.now }
+                val headProgram = headCh?.let { c -> programsOf(c)?.firstOrNull { it.start == focus.start } ?: guide.nowNext(c)?.now }
                 Row(Modifier.fillMaxWidth().height(if (narrow) 96.dp else 130.dp).padding(horizontal = side).padding(top = 6.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                         if (headCh != null) GuideDetails(
@@ -765,7 +769,10 @@ private fun GuideDetails(ch: LiveChannel, p: Program?, now: Long, narrow: Boolea
         }
     }
     // The description is read from the guide database for this one programme, not kept with the schedule.
-    val desc = remember(ch.id, p?.start) { p?.let { EpgCache.descriptionFor(ch.epgId, ch.name, it.start) }.orEmpty() }
+    // Read on a background thread, so moving the highlight never waits for the database.
+    val desc by produceState("", ch.id, p?.start) {
+        value = if (p == null) "" else withContext(Dispatchers.IO) { EpgCache.descriptionFor(ch.epgId, ch.name, p.start) }
+    }
     if (p != null && desc.isNotBlank()) {
         Spacer(Modifier.height(6.dp))
         Text(desc, style = TvType.Small, color = Tv.Ink2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 560.dp))

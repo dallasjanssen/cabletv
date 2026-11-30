@@ -68,7 +68,9 @@ import com.dallas.cabletv.data.Settings
 import com.dallas.cabletv.data.UserStateStore
 import com.dallas.cabletv.data.VodItem
 import com.dallas.cabletv.data.XtreamClient
+import com.dallas.cabletv.data.TitleFailure
 import com.dallas.cabletv.data.TrackMemory
+import com.dallas.cabletv.data.titleFailure
 import com.dallas.cabletv.data.newPlayer
 import com.dallas.cabletv.data.vodNowPlaying
 import kotlinx.coroutines.Dispatchers
@@ -705,7 +707,11 @@ private fun VodPlayer(
     val context = LocalContext.current
     val lifecycle = (context as? ComponentActivity)?.lifecycle
     val player = remember { newPlayer(context) }
-    var failed by remember { mutableStateOf(false) }
+    // Why the title stopped, or null while it plays. Set by the player's error and cleared by Try again.
+    var failure by remember { mutableStateOf<TitleFailure?>(null) }
+    val failed = failure != null
+    // Counts the times the title is loaded, so Try again loads it again from the saved place.
+    var attempt by remember { mutableIntStateOf(0) }
     var controls by remember { mutableStateOf(true) }
     var tracks by remember { mutableStateOf(false) }
     var playingNow by remember { mutableStateOf(true) }
@@ -764,7 +770,7 @@ private fun VodPlayer(
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                failed = true
+                failure = titleFailure(error.errorCode)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -858,8 +864,8 @@ private fun VodPlayer(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    LaunchedEffect(item.streamUrl) {
-        failed = false
+    LaunchedEffect(item.streamUrl, attempt) {
+        failure = null
         val start = if (startOver) 0L else store.resumePosition(item)
         val started = runCatching {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
@@ -871,7 +877,7 @@ private fun VodPlayer(
             lastKey = System.currentTimeMillis()
         }.isSuccess
         if (!started) {
-            failed = true
+            failure = TitleFailure.OTHER
             return@LaunchedEffect
         }
         jellyfin?.let { c -> withContext(Dispatchers.IO) { runCatching { c.reportStart(item.id, start) } } }
@@ -891,12 +897,20 @@ private fun VodPlayer(
         }
     }
 
+    // Every half second while the controls show, and every second while they are hidden, so the rest of the
+    // screen is not redrawn twice a second for a bar nobody can see.
     LaunchedEffect(Unit) {
         while (true) {
             position = player.currentPosition
             duration = player.duration.coerceAtLeast(0L)
-            delay(500)
+            delay(if (controls) 500L else 1_000L)
         }
+    }
+    val retry = remember { FocusRequester() }
+    LaunchedEffect(failure) {
+        if (failure == null || failure == TitleFailure.FORMAT) return@LaunchedEffect
+        withFrameNanos { }
+        runCatching { retry.requestFocus() }
     }
 
     // The controls hide after five seconds without a key, unless paused.
@@ -1163,12 +1177,34 @@ private fun VodPlayer(
             }
         }
 
-        if (failed) {
+        val problem = failure
+        if (problem != null) {
             Box(Modifier.fillMaxSize().background(Tv.Scrim), contentAlignment = Alignment.Center) {
-                EmptyState(
-                    "This title will not play",
-                    "The file may use a format this TV cannot decode. Press Back to return."
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    when (problem) {
+                        TitleFailure.FORMAT -> EmptyState(
+                            "This title will not play",
+                            "The file may use a format this TV cannot decode. Press Back to return."
+                        )
+                        TitleFailure.NETWORK -> EmptyState(
+                            "This title could not load",
+                            "The server did not answer. Try again picks up where you stopped. Back returns."
+                        )
+                        TitleFailure.OTHER -> EmptyState(
+                            "This title stopped playing",
+                            "Try again picks up where you stopped. Back returns."
+                        )
+                    }
+                    if (problem != TitleFailure.FORMAT) {
+                        Spacer(Modifier.height(16.dp))
+                        PillButton(
+                            "Try again",
+                            { failure = null; attempt++ },
+                            icon = TvIcons.Replay,
+                            modifier = Modifier.focusRequester(retry)
+                        )
+                    }
+                }
             }
         }
     }

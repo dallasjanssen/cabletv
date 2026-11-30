@@ -1,6 +1,7 @@
 package com.dallas.cabletv.data
 
 import android.content.Context
+import android.content.SharedPreferences
 
 /**
  * Picture and guide choices. Nothing here is a password, so it stays in ordinary preferences
@@ -9,7 +10,26 @@ import android.content.Context
 class PlayerOptionsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    fun load(): PlayerOptions = PlayerOptions(
+    init {
+        watch(prefs)
+    }
+
+    /**
+     * The options as saved. Reading them takes about fifty preference lookups and builds a new object, and
+     * the guide asks for them for every row it draws, so the answer is kept until the preferences change.
+     */
+    fun load(): PlayerOptions {
+        val before = cacheGeneration
+        cached?.let { return it }
+        val fresh = readPrefs()
+        synchronized(cacheLock) {
+            // Only keep the answer when nothing was saved while it was being read.
+            if (before == cacheGeneration) cached = fresh
+        }
+        return fresh
+    }
+
+    private fun readPrefs(): PlayerOptions = PlayerOptions(
         bufferPreset = prefs.getString(K_BUFFER, BUFFER_AUTO) ?: BUFFER_AUTO,
         softwareVideoDecoder = prefs.getBoolean(K_SOFT_VIDEO, false),
         softwareAudioDecoder = prefs.getBoolean(K_SOFT_AUDIO, false),
@@ -121,10 +141,36 @@ class PlayerOptionsStore(context: Context) {
             .putString(K_PIN_GRACE, o.pinGrace)
             .putBoolean(K_WATCH_SORT, o.sortByWatchTime)
             .apply()
+        invalidateCache()
     }
 
     private companion object {
         const val PREFS = "cabletv_player_options"
+
+        private val cacheLock = Any()
+        @Volatile private var cached: PlayerOptions? = null
+        private var cacheGeneration = 0L
+        private var watched: SharedPreferences? = null
+
+        // Held here for the life of the process. Preferences keep only a weak reference to a listener.
+        private val invalidator = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> invalidateCache() }
+
+        /** Starts watching the preferences once, so a change made by any writer drops the cached options. */
+        fun watch(prefs: SharedPreferences) {
+            synchronized(cacheLock) {
+                if (watched === prefs) return
+                watched = prefs
+                prefs.registerOnSharedPreferenceChangeListener(invalidator)
+            }
+        }
+
+        fun invalidateCache() {
+            synchronized(cacheLock) {
+                cacheGeneration++
+                cached = null
+            }
+        }
+
         const val K_BUFFER = "buffer"
         const val K_SOFT_VIDEO = "soft_video"
         const val K_SOFT_AUDIO = "soft_audio"
