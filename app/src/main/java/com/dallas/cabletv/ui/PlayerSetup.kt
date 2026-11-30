@@ -367,7 +367,7 @@ internal fun PicturePane() {
         }
         ToggleNote(
             "Match screen resolution",
-            "Changes the screen resolution to match the channel. The screen may flicker when it changes.",
+            "Keeps the screen at its current resolution and only picks a refresh rate at that size. The resolution itself does not change.",
             options.switchResolution
         ) {
             editor.update { it.copy(switchResolution = !it.switchResolution) }
