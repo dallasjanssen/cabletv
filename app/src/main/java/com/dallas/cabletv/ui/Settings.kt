@@ -1253,6 +1253,8 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
         while (true) {
             val busy = RecordingService.isBusy()
             recordingTitle = if (busy) RecordingService.currentTitle() else null
+            // A scheduled recording leaves this list once its start has passed, so the list is read each tick.
+            scheduled = loadScheduled()
             if (recordingNow && !busy) {
                 // It just finished, so its file is in the list now. The Stop button goes away.
                 val hadFocus = stopFocused
