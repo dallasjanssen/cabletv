@@ -254,8 +254,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     var pinPurpose by remember { mutableStateOf(PinPurpose.NONE) }
     var pinError by remember { mutableStateOf<String?>(null) }
     var afterUnlock by remember { mutableStateOf<(() -> Unit)?>(null) }
-    val channels = remember(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions) {
-        presentedChannels(loadedChannels, hiddenTerms, settings.stripPrefixes, playerOptions)
+    val channels = remember(loadedChannels, hiddenTerms, playerOptions) {
+        presentedChannels(loadedChannels, hiddenTerms, playerOptions)
     }
     var channelsLoading by remember { mutableStateOf(false) }
     var channelError by remember { mutableStateOf<String?>(null) }

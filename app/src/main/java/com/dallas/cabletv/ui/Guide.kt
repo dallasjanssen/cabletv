@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.EpgCache
 import com.dallas.cabletv.data.GuideSelection
 import com.dallas.cabletv.data.LiveChannel
@@ -544,7 +545,7 @@ fun GuideScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Row(Modifier.padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(group, style = TvType.CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(cleanDisplayName(group), style = TvType.CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Icon(TvIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -1085,7 +1086,7 @@ fun CategoryPanel(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(g, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(cleanDisplayName(g), style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (g == selected) {
                                 Icon(TvIcons.Check, contentDescription = "Showing", tint = if (LocalFocused.current) Tv.FocusInk else Tv.Accent, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(8.dp))

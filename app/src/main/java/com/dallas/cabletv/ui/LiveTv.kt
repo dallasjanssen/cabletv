@@ -50,6 +50,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
+import com.dallas.cabletv.data.cleanDisplayName
 import com.dallas.cabletv.data.liveMediaItem
 import com.dallas.cabletv.data.ConnectionGate
 import com.dallas.cabletv.data.DebugLog
@@ -1360,7 +1361,7 @@ private fun OptionsBar(
                         Text(channel.name, style = TvType.Headline.copy(fontSize = 24.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     Text(
-                        if (isFavorite) "★ Favorite" else channel.group,
+                        if (isFavorite) "★ Favorite" else cleanDisplayName(channel.group),
                         style = TvType.SmallStrong,
                         color = if (isFavorite) Tv.Accent else Tv.Ink3,
                         maxLines = 1
