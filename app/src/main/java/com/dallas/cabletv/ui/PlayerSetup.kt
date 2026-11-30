@@ -88,7 +88,7 @@ private val pinGraceChoices = listOf(
     Choice(PIN_GRACE_10M, "10 minutes"),
     Choice(PIN_GRACE_1H, "1 hour"),
     Choice(PIN_GRACE_SESSION, "Until the app leaves this profile"),
-    Choice(PIN_GRACE_UNTIL_CLEAR, "Until a different locked channel")
+    Choice(PIN_GRACE_UNTIL_CLEAR, "Until a different locked channel or title")
 )
 
 private val multiviewChoices = listOf(

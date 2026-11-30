@@ -63,6 +63,7 @@ import com.dallas.cabletv.data.companion.server.PairedPhone
 import com.dallas.cabletv.data.ChannelFilter
 import com.dallas.cabletv.data.Recording
 import com.dallas.cabletv.data.ScheduledRecording
+import com.dallas.cabletv.data.notStartedYet
 import com.dallas.cabletv.data.channelFilters
 import com.dallas.cabletv.data.channelMatches
 import com.dallas.cabletv.data.normalizeStalkerMac
@@ -1238,7 +1239,9 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
     val player = rememberPlayerOptionsEditor()
     // A damaged recordings file must not take the pane down with it.
     fun load(): List<Recording> = runCatching { RecordingStore(context.filesDir).list() }.getOrDefault(emptyList())
-    fun loadScheduled(): List<ScheduledRecording> = runCatching { RecordingStore(context.filesDir).schedule() }.getOrDefault(emptyList())
+    fun loadScheduled(): List<ScheduledRecording> = runCatching {
+        notStartedYet(RecordingStore(context.filesDir).schedule(), System.currentTimeMillis())
+    }.getOrDefault(emptyList())
     var items by remember { mutableStateOf(load()) }
     var scheduled by remember { mutableStateOf(loadScheduled()) }
     var recordingNow by remember { mutableStateOf(RecordingService.isBusy()) }
