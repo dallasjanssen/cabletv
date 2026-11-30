@@ -407,7 +407,8 @@ private fun Library(
                                     if (target != null && r == target.first && i == target.second) mod = mod.focusRequester(requester)
                                     if (r == 0 && i == 0) mod = mod.focusRequester(firstCard)
                                     val click = { onOpen(LibraryFocus(row.key, keyOf(item), i), item) }
-                                    if (row.title == "Continue watching") {
+                                    // Next up shows the show's title and episode label the same way, so it uses the wide card too.
+                                    if (row.title == "Continue watching" || row.title == "Next up") {
                                         ResumeCard(item, onClick = click, modifier = mod, onFocus = { if (it) focused = item })
                                     } else {
                                         PosterCard(item, onClick = click, modifier = mod, onFocus = { if (it) focused = item })

@@ -208,6 +208,7 @@ fun resumeSubtitle(item: VodItem): String {
     } else {
         null
     }
-    val ep = episodeLabel(item)?.let { if (item.seriesName != null) "$it · ${item.name}" else it }
+    // The series is already the card's title, so the episode's own name is only a fallback for when it has no number.
+    val ep = episodeLabel(item) ?: item.name.takeIf { item.seriesName != null }
     return listOfNotNull(ep, left).joinToString(" · ").ifBlank { "Resume" }
 }
