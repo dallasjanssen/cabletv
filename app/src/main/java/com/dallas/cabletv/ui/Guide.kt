@@ -794,7 +794,7 @@ private fun GuideDetails(ch: LiveChannel, p: Program?, now: Long, narrow: Boolea
     // The description is read from the guide database for this one programme, not kept with the schedule.
     // Read on a background thread, so moving the highlight never waits for the database.
     val desc by produceState("", ch.id, p?.start) {
-        value = if (p == null) "" else withContext(Dispatchers.IO) { EpgCache.descriptionFor(ch.epgId, ch.name, p.start) }
+        value = if (p == null) "" else withContext(Dispatchers.IO) { EpgCache.descriptionFor(ch.epgId, ch.providerName, p.start) }
     }
     if (p != null && desc.isNotBlank()) {
         Spacer(Modifier.height(6.dp))

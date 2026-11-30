@@ -1582,7 +1582,7 @@ private fun ReplayPanel(channel: LiveChannel, now: Program?, onPick: (Program) -
     val past by produceState<List<Program>>(emptyList(), channel.id, channel.archiveDays) {
         val day = 24L * 3_600_000L
         val days = if (channel.archiveDays > 0) channel.archiveDays.coerceAtMost(2) else 2
-        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.name) }
+        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.providerName) }
     }
     val items = listOfNotNull(now) + past
     val first = remember { FocusRequester() }

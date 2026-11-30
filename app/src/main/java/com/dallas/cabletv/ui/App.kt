@@ -508,7 +508,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
 
     // True when a channel needs the PIN and it has not been entered yet.
     fun lockedNow(ch: LiveChannel): Boolean {
-        val byGroup = isLocked(ch.name, ch.group, settings.lockedTerms, pinSet)
+        val byGroup = isLocked(ch.providerName, ch.group, settings.lockedTerms, pinSet)
         val byChannel = pinSet && ch.id in playerOptions.blockedIds
         if (!byGroup && !byChannel) return false
         if (contentUnlocked && playerOptions.pinGrace == PIN_GRACE_NONE) return false
