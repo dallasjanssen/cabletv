@@ -67,7 +67,9 @@ import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.NowNext
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.WatchStats
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /**
  * The live TV player. It lives for the whole app, so Home and the guide can keep the channel
@@ -1575,10 +1577,11 @@ private fun ChannelListPanel(
 @Composable
 private fun ReplayPanel(channel: LiveChannel, now: Program?, onPick: (Program) -> Unit, modifier: Modifier = Modifier) {
     // Shows inside the provider's archive window. One day when the provider does not say.
-    val past = remember(channel.id, channel.archiveDays) {
+    // Read on a background thread, so opening the replay list does not wait for the database.
+    val past by produceState<List<Program>>(emptyList(), channel.id, channel.archiveDays) {
         val day = 24L * 3_600_000L
         val days = if (channel.archiveDays > 0) channel.archiveDays.coerceAtMost(2) else 2
-        EpgCache.pastPrograms(channel.epgId, days * day, channel.name)
+        value = withContext(Dispatchers.IO) { EpgCache.pastPrograms(channel.epgId, days * day, channel.name) }
     }
     val items = listOfNotNull(now) + past
     val first = remember { FocusRequester() }

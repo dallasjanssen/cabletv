@@ -60,6 +60,12 @@ object EpgCache {
             size > MEMO_LIMIT
     }
 
+    /** Schedules for each channel, per minute. Screens that draw many rows read these from here. */
+    private val scheduleMemo = object : LinkedHashMap<String, List<Program>>(128, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<Program>>?): Boolean =
+            size > SCHEDULE_MEMO_LIMIT
+    }
+
     private val http = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(180, TimeUnit.SECONDS)
@@ -139,6 +145,7 @@ object EpgCache {
             val failed = mutableListOf<String>()
             var cutShort = false
             val sameLogins = meta(db, "key") == key
+            var replacedAll = false
             db.beginTransaction()
             try {
                 db.execSQL("DELETE FROM staged")
@@ -163,9 +170,10 @@ object EpgCache {
                     stage.close()
                 }
                 if (stage.count > 0) {
+                    val merge = sameLogins && cutShort
                     commit(
                         db,
-                        merge = sameLogins && cutShort,
+                        merge = merge,
                         names = names,
                         key = key,
                         from = from,
@@ -173,10 +181,14 @@ object EpgCache {
                         stampSaved = failed.size < unique.size
                     )
                     db.setTransactionSuccessful()
+                    replacedAll = !merge
                 }
             } finally {
                 db.endTransaction()
             }
+            // A full replacement deletes most rows, and SQLite keeps the freed pages in the file. Give them back
+            // now. Screens keep reading while it runs, because the database is in WAL mode.
+            if (replacedAll) runCatching { db.execSQL("VACUUM") }
             clearMemo()
             return failed
         }
@@ -191,18 +203,48 @@ object EpgCache {
         meta(db, "saved_at")?.toLongOrNull()
     }
 
+    /** A value read earlier. Null from [peekNowNext] means nothing has been read yet, not that there is no listing. */
+    class Loaded<out T>(val value: T)
+
     /** Now and next for a channel from the saved schedule, or null when the guide has nothing for it. */
     fun nowNext(epgId: String?, name: String? = null): NowNext? {
         val now = System.currentTimeMillis()
-        val options = playerOptions()
-        // Offset and past days are part of the key so a change is not stuck on the previous minute's answer.
-        val memoKey = "${epgId.orEmpty()}\u0000${name.orEmpty()}\u0000${now / 60_000L}\u0000${options.epgOffsetMinutes}\u0000${options.epgPastDays}"
+        val memoKey = memoKey(epgId, name, now)
         synchronized(memoLock) {
             if (nowNextMemo.containsKey(memoKey)) return nowNextMemo[memoKey]
         }
         val answer = read(null) { db -> nowNextIn(db, epgId, name, now) }
         synchronized(memoLock) { nowNextMemo[memoKey] = answer }
         return answer
+    }
+
+    /**
+     * The now and next already read for a channel, without touching the database. Null when it has not been read
+     * yet. Screens that draw while scrolling use this, and the guide reads the rest in the background.
+     */
+    fun peekNowNext(epgId: String?, name: String? = null): Loaded<NowNext?>? {
+        val memoKey = memoKey(epgId, name, System.currentTimeMillis())
+        return synchronized(memoLock) {
+            if (nowNextMemo.containsKey(memoKey)) Loaded(nowNextMemo[memoKey]) else null
+        }
+    }
+
+    /**
+     * The schedule already read for a channel, without touching the database. Null when it has not been read yet.
+     * Only the titles and times are kept, as [schedule] returns them without descriptions.
+     */
+    fun peekSchedule(epgId: String?, name: String? = null): List<Program>? {
+        val key = memoKey(epgId, name, System.currentTimeMillis())
+        return synchronized(memoLock) { scheduleMemo[key] }
+    }
+
+    /**
+     * Offset and past days are part of the key, so a change is not stuck on the previous minute's answer.
+     * The minute is part of it too, so the window moves on as time passes.
+     */
+    private fun memoKey(epgId: String?, name: String?, now: Long): String {
+        val options = playerOptions()
+        return "${epgId.orEmpty()}\u0000${name.orEmpty()}\u0000${now / 60_000L}\u0000${options.epgOffsetMinutes}\u0000${options.epgPastDays}"
     }
 
     /**
@@ -213,7 +255,14 @@ object EpgCache {
      */
     fun schedule(epgId: String?, name: String? = null, withDesc: Boolean = false): List<Program> {
         val now = System.currentTimeMillis()
-        return read(emptyList()) { db -> shown(chosenListings(db, epgId, name, now, withDesc)?.rows.orEmpty()) }
+        // Descriptions are large and only one screen asks for them, so only the titles-and-times form is kept.
+        val memoKey = if (withDesc) null else memoKey(epgId, name, now)
+        if (memoKey != null) {
+            synchronized(memoLock) { scheduleMemo[memoKey]?.let { return it } }
+        }
+        val rows = read(emptyList()) { db -> shown(chosenListings(db, epgId, name, now, withDesc)?.rows.orEmpty()) }
+        if (memoKey != null) synchronized(memoLock) { scheduleMemo[memoKey] = rows }
+        return rows
     }
 
     /** The description of the programme that starts at [start] on this channel, or empty when there is none. */
@@ -283,7 +332,10 @@ object EpgCache {
     }
 
     private fun clearMemo() {
-        synchronized(memoLock) { nowNextMemo.clear() }
+        synchronized(memoLock) {
+            nowNextMemo.clear()
+            scheduleMemo.clear()
+        }
     }
 
     /**
@@ -603,6 +655,8 @@ object EpgCache {
 private const val MAX_DESC = 400
 /** The most now-and-next answers kept in memory. Each one is small. */
 private const val MEMO_LIMIT = 2_000
+/** Channels whose schedules are kept in memory. Larger than a screen of rows, so scrolling does not reread them. */
+private const val SCHEDULE_MEMO_LIMIT = 400
 /** A programme with no stop time and no next programme is given half an hour. */
 private const val OPEN_END_MS = 30 * 60_000L
 /** How far before the kept window a programme with no stop time may start and still be read. */
