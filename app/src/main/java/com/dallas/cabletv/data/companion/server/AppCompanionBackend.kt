@@ -23,6 +23,7 @@ import com.dallas.cabletv.data.LineupDoc
 import com.dallas.cabletv.data.LineupStore
 import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.VodItem
+import com.dallas.cabletv.data.isFlaggedVod
 import com.dallas.cabletv.data.isLocked
 import com.dallas.cabletv.ui.categoryItems
 import com.dallas.cabletv.ui.channelsIn
@@ -163,9 +164,7 @@ class AppCompanionBackend(
     private inner class Locks(private val terms: List<String>, private val pinSet: Boolean) {
         fun channel(ch: LiveChannel): Boolean = isLocked(ch.name, ch.group, terms, pinSet)
 
-        fun title(item: VodItem): Boolean =
-            isLocked(item.name, item.category, terms, pinSet) ||
-                item.seriesName?.let { isLocked(it, item.category, terms, pinSet) } == true
+        fun title(item: VodItem): Boolean = isFlaggedVod(item, terms, pinSet)
     }
 
     private fun locks(): Locks = Locks(main.call { hooks.settings().lockedTerms }, settingsStore.hasPin())

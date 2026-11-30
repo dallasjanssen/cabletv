@@ -361,7 +361,7 @@ private fun Library(
                     model = shown.backdropUrl ?: shown.posterUrl.takeIf { it.isNotBlank() },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize().alpha(0.8f)
+                    modifier = Modifier.fillMaxSize().alpha(0.8f).artBlur(LocalArtBlur.current(shown))
                 )
                 Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.5f to Tv.Bg.copy(alpha = 0.3f), 1f to Color.Transparent)))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Tv.Bg.copy(alpha = 0.5f), 0.25f to Color.Transparent, 0.4f to Color.Transparent, 1f to Tv.Bg)))
@@ -515,7 +515,7 @@ private fun DetailScreen(
                 model = details.backdropUrl ?: details.posterUrl.takeIf { it.isNotBlank() },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().alpha(0.55f)
+                modifier = Modifier.fillMaxSize().alpha(0.55f).artBlur(LocalArtBlur.current(details))
             )
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Tv.Bg)))
@@ -660,7 +660,7 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
                     model = ep.posterUrl.takeIf { it.isNotBlank() },
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().artBlur(LocalArtBlur.current(ep))
                 )
                 if (resumed && ep.progress != null) {
                     ProgressBar(ep.progress, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(6.dp), color = Tv.Accent, height = 3.dp)
