@@ -934,11 +934,6 @@ private fun ChannelsPane(
                 item(key = "find-more") { Message("Keep typing to see a shorter list.") }
             }
         }
-        item(key = "strip") {
-            SwitchRow("Show names without country codes", "UK| News becomes News", settings.stripPrefixes) {
-                onSave(settings.copy(stripPrefixes = !settings.stripPrefixes))
-            }
-        }
         item(key = "player") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 SectionLabel("Names", Modifier.padding(top = 12.dp, bottom = 2.dp))

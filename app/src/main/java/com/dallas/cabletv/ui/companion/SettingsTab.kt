@@ -7,8 +7,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -149,29 +147,15 @@ private fun LibrarySection(library: LibrarySettings, result: SectionResult?, onS
 private fun ChannelsSection(channels: ChannelSettings, profile: String?, result: SectionResult?, onSave: (JSONObject) -> Unit) {
     var hidden by remember(channels) { mutableStateOf(channels.hidden) }
     var locked by remember(channels) { mutableStateOf(channels.locked) }
-    var strip by remember(channels) { mutableStateOf(channels.stripPrefixes) }
     SectionCard("Channel list") {
         LabeledField(
             if (profile != null) "Hidden channels for $profile" else "Hidden channels",
             hidden, { hidden = it }, singleLine = false, minLines = 2
         )
         LabeledField("Locked channels", locked, { locked = it }, singleLine = false, minLines = 2)
-        LabeledRow("Show names without country prefixes") {
-            Switch(
-                checked = strip,
-                onCheckedChange = { strip = it },
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = Tv.Accent,
-                    checkedThumbColor = Tv.FocusInk,
-                    uncheckedTrackColor = Tv.Surface3,
-                    uncheckedThumbColor = Tv.Ink2,
-                    uncheckedBorderColor = Tv.Surface3
-                )
-            )
-        }
         PrimaryButton(
             if (result?.busy == true) "Saving..." else "Save",
-            onClick = { onSave(SettingsChanges.channels(hidden, locked, strip)) },
+            onClick = { onSave(SettingsChanges.channels(hidden, locked, channels.stripPrefixes)) },
             modifier = Modifier.fillMaxWidth(),
             enabled = result?.busy != true
         )
