@@ -541,6 +541,8 @@ fun LiveTvScreen(
     var bannerTick by remember { mutableIntStateOf(1) }
     var showBanner by remember { mutableStateOf(false) }
     var digits by remember { mutableStateOf("") }
+    // A typed number that matched no channel. The overlay keeps it for a few seconds so the viewer can see why nothing tuned.
+    var missed by remember { mutableStateOf("") }
     var lastKey by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var exitHint by remember { mutableStateOf(false) }
     var exitAt by remember { mutableLongStateOf(0L) }
@@ -563,6 +565,7 @@ fun LiveTvScreen(
         if (channels.isEmpty()) return
         onTune((newIndex + channels.size) % channels.size)
         digits = ""
+        missed = ""
         bannerTick++
     }
 
@@ -574,6 +577,7 @@ fun LiveTvScreen(
     }
 
     // Tunes to the typed number. OK and the fourth digit do this at once, otherwise a short pause does.
+    // A number with no channel tunes nothing. The overlay says so, in place of a toast.
     fun confirmDigits() {
         val typed = digits
         digits = ""
@@ -581,9 +585,10 @@ fun LiveTvScreen(
         val target = channels.indexOfFirst { it.number.toString() == typed }
         if (target >= 0) {
             panel = LivePanel.None
+            missed = ""
             tune(target)
         } else {
-            showToast("There is no channel $typed")
+            missed = typed
         }
     }
 
@@ -742,6 +747,13 @@ fun LiveTvScreen(
         confirmDigits()
     }
 
+    // A number that matched no channel leaves the overlay after a few seconds.
+    LaunchedEffect(missed) {
+        if (missed.isEmpty()) return@LaunchedEffect
+        delay(2_500)
+        missed = ""
+    }
+
     Box(
         Modifier
             .fillMaxSize()
@@ -793,6 +805,7 @@ fun LiveTvScreen(
                     else -> -1
                 }
                 if (digit >= 0 && panel != LivePanel.Tracks && channels.isNotEmpty()) {
+                    missed = ""
                     if (digits.length < 4) digits += digit.toString()
                     if (digits.length == 4) confirmDigits()
                     return@onPreviewKeyEvent true
@@ -1047,8 +1060,9 @@ fun LiveTvScreen(
             }
         }
 
-        if (digits.isNotEmpty()) {
-            val match = channels.firstOrNull { it.number.toString() == digits }
+        // Typed digits, and the channel they match. A number with no channel says so, and nothing tunes.
+        if (digits.isNotEmpty() || missed.isNotEmpty()) {
+            val match = if (digits.isNotEmpty()) channels.firstOrNull { it.number.toString() == digits } else null
             Column(
                 Modifier
                     .align(Alignment.TopEnd)
@@ -1058,8 +1072,16 @@ fun LiveTvScreen(
                     .padding(horizontal = 18.dp, vertical = 10.dp),
                 horizontalAlignment = Alignment.End
             ) {
-                Text(digits, style = TvType.Display.copy(fontSize = 38.sp), color = Tv.Accent)
-                Text(match?.name ?: "No channel $digits", style = TvType.Small, color = Tv.Ink2)
+                Text(digits.ifEmpty { missed }, style = TvType.Display.copy(fontSize = 38.sp), color = Tv.Accent)
+                Text(
+                    when {
+                        digits.isEmpty() -> "No channel $missed"
+                        match != null -> match.name
+                        else -> "No channel $digits"
+                    },
+                    style = TvType.Small,
+                    color = Tv.Ink2
+                )
             }
         }
 
