@@ -1,5 +1,6 @@
 package com.dallas.cabletv.ui
 
+import android.os.Trace
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -64,6 +65,16 @@ private data class GuideFocus(val row: Int, val start: Long?)
 private val NO_INFO = Program("No guide information", 0L, Long.MAX_VALUE / 4)
 /** Rows whose cells are kept while the guide is open. Larger than a screen, so scrolling does not rebuild them. */
 private const val CELL_CACHE_LIMIT = 400
+
+/** Names a stretch of work in a Perfetto trace. Costs nothing unless a trace is running. */
+internal inline fun <T> guideTrace(name: String, block: () -> T): T {
+    Trace.beginSection(name)
+    try {
+        return block()
+    } finally {
+        Trace.endSection()
+    }
+}
 
 /** The menu OK opens on a programme: a reminder or recording for a later show, or live or from the start for the show on now. */
 private data class ProgramChoice(val channel: LiveChannel, val program: Program, val onNow: Boolean)
@@ -159,9 +170,9 @@ fun GuideScreen(
     // A row keeps its cells while its listings are the same list. Compose then skips the rows a focus move does not change.
     val cellCache = remember { HashMap<String, Pair<List<Program>, List<GuideCell>>>() }
     fun cellsOf(ch: LiveChannel): List<GuideCell> {
-        val raw = guide.scheduleForRow(ch) ?: return emptyList()
+        val raw = guideTrace("guide:schedule") { guide.scheduleForRow(ch) } ?: return emptyList()
         cellCache[ch.id]?.let { (source, cells) -> if (source === raw) return cells }
-        val cells = guideCells(raw.filter { it.end > it.start }.ifEmpty { listOf(NO_INFO) })
+        val cells = guideTrace("guide:cells") { guideCells(raw.filter { it.end > it.start }.ifEmpty { listOf(NO_INFO) }) }
         if (cellCache.size > CELL_CACHE_LIMIT) cellCache.clear()
         cellCache[ch.id] = raw to cells
         return cells
@@ -243,7 +254,7 @@ fun GuideScreen(
         }
         repeat(3) {
             withFrameNanos { }
-            if (runCatching { target.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (guideTrace("guide:requestFocus") { runCatching { target.requestFocus() } }.isSuccess) return@LaunchedEffect
         }
     }
 
@@ -420,11 +431,11 @@ fun GuideScreen(
                 return true
             }
 
-            fun handleKey(code: Int): Boolean {
+            fun handleKey(code: Int): Boolean = guideTrace("guide:key") {
                 val before = focus to windowStart
-                val handled = moveIn(code)
+                val handled = guideTrace("guide:moveIn") { moveIn(code) }
                 if (handled && (focus to windowStart) != before) focusTick++
-                return handled
+                handled
             }
 
             Column(
