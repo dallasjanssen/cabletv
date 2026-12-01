@@ -270,7 +270,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val channels = remember(loadedChannels, hiddenTerms, playerOptions) {
         presentedChannels(loadedChannels, hiddenTerms, playerOptions)
     }
-    var channelsLoading by remember { mutableStateOf(false) }
+    // Starts true so a cold start says "Finding your channels" until the saved list or a download answers,
+    // instead of "No channels yet" while the saved list is still being read.
+    var channelsLoading by remember { mutableStateOf(true) }
     var channelError by remember { mutableStateOf<String?>(null) }
     var channelReload by remember { mutableIntStateOf(0) }
     // The channel the viewer chose, by id, so a change to the list never swaps it for another one.
