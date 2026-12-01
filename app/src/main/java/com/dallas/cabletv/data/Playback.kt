@@ -114,8 +114,11 @@ private class LiveMediaSourceFactory(
     // renderer in this Media3 version refuses raw WebVTT, so without this an HLS stream with
     // subtitles fails as soon as captions are turned on.
     @Suppress("DEPRECATION")
+    // Chunkless preparation starts the tracks from the playlist's CODECS, so the first segment is
+    // not downloaded before playback can begin. Playlists without CODECS fall back to the usual path.
     private val hls = HlsMediaSource.Factory(dataSourceFactory)
         .setExtractorFactory(DefaultHlsExtractorFactory(TS_FLAGS, true))
+        .setAllowChunklessPreparation(true)
         .experimentalParseSubtitlesDuringExtraction(true)
         .setLoadErrorHandlingPolicy(policy)
 
