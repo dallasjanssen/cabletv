@@ -55,6 +55,13 @@ private const val SLOT = 30 * 60_000L
 private const val HOUR = 60 * 60_000L
 private const val ROW_PAGE = 6
 
+/** Holding Up this many auto-repeats jumps straight from the grid to the category bar, past the rows in between. */
+internal const val HOLD_UP_REPEATS = 6
+
+/** True when Up is held long enough to skip the rows and reach the header with Refresh guide. */
+internal fun holdUpJumpsToHeader(code: Int, repeatCount: Int): Boolean =
+    code == KeyEvent.KEYCODE_DPAD_UP && repeatCount >= HOLD_UP_REPEATS
+
 const val GROUP_FAVORITES = "Favorites"
 const val GROUP_RECENT = "Recently watched"
 const val GROUP_ALL = "All channels"
@@ -435,7 +442,12 @@ fun GuideScreen(
                 return true
             }
 
-            fun handleKey(code: Int): Boolean = guideTrace("guide:key") {
+            fun handleKey(code: Int, repeatCount: Int = 0): Boolean = guideTrace("guide:key") {
+                if (holdUpJumpsToHeader(code, repeatCount)) {
+                    // A held Up skips the rows; the category bar sits above Refresh guide, one more Up reaches it.
+                    runCatching { categoryButton.requestFocus() }
+                    return@guideTrace true
+                }
                 val before = focus to windowStart
                 val handled = guideTrace("guide:moveIn") { moveIn(code) }
                 if (handled && (focus to windowStart) != before) focusTick++
@@ -610,7 +622,7 @@ fun GuideScreen(
                                 .padding(horizontal = side)
                                 .onPreviewKeyEvent { ev ->
                                     if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    handleKey(ev.nativeKeyEvent.keyCode)
+                                    handleKey(ev.nativeKeyEvent.keyCode, ev.nativeKeyEvent.repeatCount)
                                 }
                         ) {
                             itemsIndexed(rows, key = { _, c -> c.id }) { i, ch ->

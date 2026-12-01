@@ -117,3 +117,25 @@ class GuideNavTest {
         assertNull(digitOf(19))
     }
 }
+
+class HoldUpJumpTest {
+    private val up = android.view.KeyEvent.KEYCODE_DPAD_UP
+    private val down = android.view.KeyEvent.KEYCODE_DPAD_DOWN
+
+    @org.junit.Test
+    fun aSingleUpStaysOnTheRows() {
+        org.junit.Assert.assertFalse(holdUpJumpsToHeader(up, 0))
+        org.junit.Assert.assertFalse(holdUpJumpsToHeader(up, HOLD_UP_REPEATS - 1))
+    }
+
+    @org.junit.Test
+    fun aHeldUpReachesTheHeader() {
+        org.junit.Assert.assertTrue(holdUpJumpsToHeader(up, HOLD_UP_REPEATS))
+        org.junit.Assert.assertTrue(holdUpJumpsToHeader(up, 40))
+    }
+
+    @org.junit.Test
+    fun holdingDownNeverJumps() {
+        org.junit.Assert.assertFalse(holdUpJumpsToHeader(down, 40))
+    }
+}
