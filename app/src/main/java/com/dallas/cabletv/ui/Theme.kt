@@ -193,7 +193,9 @@ fun Focusable(
                 }
             }
             .clip(shape)
-            .background(bg)
+            // Read the animated colour in the draw phase, so each animation frame redraws this box
+            // instead of recomposing the whole button.
+            .drawBehind { drawRect(bg) }
             .then(if (look == FocusLook.Ring) Modifier.border(2.dp, if (ring) Tv.Focus else Color.Transparent, shape) else Modifier)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
