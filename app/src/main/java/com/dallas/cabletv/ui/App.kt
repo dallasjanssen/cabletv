@@ -130,8 +130,6 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /** How often the guide is downloaded again while the app is open. */
-// TEMPORARY DIAGNOSTIC (do not keep): true skips drawing the live picture in the guide's corner.
-private const val DIAG_NO_GUIDE_PREVIEW = true
 private const val GUIDE_REFRESH_MS = 60 * 60 * 1000L
 
 /** Opening the app looks for a new build at most this often. */
@@ -1386,9 +1384,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     Box(Modifier.fillMaxSize().background(Tv.Bg)) {
         val bounds = previewBounds
         val pip = screen == Screen.Guide
-        // TEMPORARY DIAGNOSTIC (do not keep): with the guide open, the live picture is not drawn at all,
-        // so the guide's frame times show whether the corner preview is the cost. Revert after the test.
-        if (liveActive && channels.isNotEmpty() && !(pip && DIAG_NO_GUIDE_PREVIEW)) {
+        if (liveActive && channels.isNotEmpty()) {
             // The guide shows the picture in its corner preview. Until that spot is measured, or on a
             // phone where there is none, the view stays attached at no size so it does not restart.
             val placement = when {
