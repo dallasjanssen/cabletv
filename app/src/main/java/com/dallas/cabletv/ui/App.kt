@@ -55,6 +55,7 @@ import com.dallas.cabletv.data.orderNextUp
 import com.dallas.cabletv.data.ChannelLink
 import com.dallas.cabletv.data.ContinueShare
 import com.dallas.cabletv.data.FavoritesShare
+import com.dallas.cabletv.data.LastWatchedShare
 import com.dallas.cabletv.data.ChannelSource
 import com.dallas.cabletv.data.channelCacheKey
 import com.dallas.cabletv.data.CrashLog
@@ -631,6 +632,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (!chosen) return@LaunchedEffect
         delay(600)
         store.saveLastChannelId(profileId, ch.id)
+        // Lounge's "Watch live TV" tile reads this while Cable TV is closed. Only shared fields, never a stream address.
+        val shared = LastWatchedShare.build(ch)
+        withContext(Dispatchers.IO) { runCatching { LastWatchedShare.save(context, shared) } }
         userState.addRecent(ch.id)
         recents = userState.recents()
     }
