@@ -334,9 +334,13 @@ fun hueOf(name: String): Float = (name.hashCode().absoluteValue % 360).toFloat()
  * A folder picture is tried when the viewer asked for one. A file that is missing or will not load
  * falls through to the next picture, then to the colored tile.
  */
+private val WHITESPACE = Regex("\\s+")
+
 @Composable
 fun ChannelLogo(ch: LiveChannel, modifier: Modifier = Modifier, compact: Boolean = false) {
-    val options = PlayerOptionsStore(LocalContext.current).load()
+    val context = LocalContext.current
+    // Read once per logo, not once per frame: the guide draws one logo for every row on screen.
+    val options = remember(context) { PlayerOptionsStore(context).load() }
     // A bad folder must not take the tile down. The letter tile is the last step.
     val folderLogo = remember(options.logoFolder, ch.name) {
         runCatching { LogoFiles.find(options.logoFolder, ch.name)?.toURI()?.toString() }.getOrNull()
@@ -372,7 +376,7 @@ fun ChannelLogo(ch: LiveChannel, modifier: Modifier = Modifier, compact: Boolean
                 modifier = Modifier.fillMaxSize().padding(if (compact) 3.dp else 8.dp)
             )
         } else {
-            val words = ch.name.trim().split(Regex("\\s+"))
+            val words = remember(ch.name) { ch.name.trim().split(WHITESPACE) }
             val first = words.firstOrNull().orEmpty()
             val rest = words.drop(1).joinToString(" ")
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(horizontal = 3.dp)) {

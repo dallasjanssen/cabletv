@@ -877,7 +877,7 @@ private fun GuideRow(
                 }
                 Text(
                     ch.name,
-                    style = TvType.SmallStrong.copy(lineHeight = TvType.SmallStrong.fontSize * 1.15f),
+                    style = ROW_NAME_STYLE,
                     maxLines = if (twoNames) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
@@ -989,6 +989,9 @@ internal fun nowLineMaxDp(rows: Int, rowDp: Float = ROW_DP, density: Float): Flo
 }
 
 private const val ROW_DP = 50f
+
+/** Channel names in the grid's first column. Made once, not for every row on every frame. */
+private val ROW_NAME_STYLE = TvType.SmallStrong.copy(lineHeight = TvType.SmallStrong.fontSize * 1.15f)
 private const val MAX_CONSTRAINT_PX = 262_142f
 
 /**
