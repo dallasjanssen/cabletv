@@ -13,6 +13,8 @@ import java.io.FileNotFoundException
  *
  *   content://com.dallas.cabletv.favorites/channels          the active profile's favorite channels,
  *                                                            with what's on now and next
+ *   content://com.dallas.cabletv.favorites/last             the channel last watched (zero or one row),
+ *                                                            with what's on now and next
  *   content://com.dallas.cabletv.favorites/continue          Jellyfin's Continue Watching
  *   content://com.dallas.cabletv.favorites/image/<kind>/<id> a Continue Watching picture
  *
@@ -42,6 +44,7 @@ class FavoritesProvider : ContentProvider() {
         checkCaller()
         return when (uri.pathSegments.firstOrNull()) {
             "channels" -> channels(context)
+            "last" -> lastWatched(context)
             "continue" -> continueWatching(context)
             else -> null
         }
@@ -50,18 +53,28 @@ class FavoritesProvider : ContentProvider() {
     private fun channels(context: android.content.Context): Cursor {
         EpgCache.open(context)
         val cursor = MatrixCursor(COLUMNS)
-        for (f in FavoritesShare.load(context)) {
-            val listing = runCatching { EpgCache.nowNext(f.epgId, f.name)?.let { EpgCache.forDisplay(it) } }.getOrNull()
-            cursor.addRow(
-                arrayOf<Any?>(
-                    f.id, f.number, f.name, f.logo,
-                    listing?.now?.title, listing?.now?.start, listing?.now?.end,
-                    listing?.next?.title, listing?.next?.start,
-                )
-            )
-        }
+        for (f in FavoritesShare.load(context)) cursor.addRow(channelRow(f))
         cursor.setNotificationUri(context.contentResolver, FavoritesShare.uri(context))
         return cursor
+    }
+
+    /** The channel the viewer last watched: zero or one row. */
+    private fun lastWatched(context: android.content.Context): Cursor {
+        EpgCache.open(context)
+        val cursor = MatrixCursor(COLUMNS)
+        LastWatchedShare.load(context)?.let { cursor.addRow(channelRow(it)) }
+        cursor.setNotificationUri(context.contentResolver, LastWatchedShare.uri(context))
+        return cursor
+    }
+
+    /** One channel with what's on now and next, in [COLUMNS] order. */
+    private fun channelRow(f: SharedFavorite): Array<Any?> {
+        val listing = runCatching { EpgCache.nowNext(f.epgId, f.name)?.let { EpgCache.forDisplay(it) } }.getOrNull()
+        return arrayOf<Any?>(
+            f.id, f.number, f.name, f.logo,
+            listing?.now?.title, listing?.now?.start, listing?.now?.end,
+            listing?.next?.title, listing?.next?.start,
+        )
     }
 
     private fun continueWatching(context: android.content.Context): Cursor {
@@ -90,6 +103,7 @@ class FavoritesProvider : ContentProvider() {
 
     override fun getType(uri: Uri): String? = when (uri.pathSegments.firstOrNull()) {
         "channels" -> "vnd.android.cursor.dir/vnd.com.dallas.cabletv.favorite"
+        "last" -> "vnd.android.cursor.item/vnd.com.dallas.cabletv.favorite"
         "continue" -> "vnd.android.cursor.dir/vnd.com.dallas.cabletv.continue"
         "image" -> "image/jpeg"
         else -> null
