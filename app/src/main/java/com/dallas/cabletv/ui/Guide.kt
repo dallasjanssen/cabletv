@@ -149,8 +149,6 @@ fun GuideScreen(
     onRecord: (LiveChannel, Program) -> Unit,
     onToggleFavorite: (LiveChannel) -> Unit,
     onPreviewBounds: (Rect?) -> Unit,
-    /** Called after each key that moves the highlight, so the live preview can rest while the grid moves. */
-    onMoved: () -> Unit = {},
     showToast: (String) -> Unit,
     guideRefreshing: Boolean,
     onRefreshGuide: () -> Unit
@@ -453,7 +451,6 @@ fun GuideScreen(
                 val before = focus to windowStart
                 val handled = guideTrace("guide:moveIn") { moveIn(code) }
                 if (handled && (focus to windowStart) != before) focusTick++
-                if (handled) onMoved()
                 handled
             }
 
