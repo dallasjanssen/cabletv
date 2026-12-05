@@ -467,7 +467,7 @@ private fun Context.findActivity(): Activity? {
 
 /** The live picture. The app places it full screen, or in the guide's corner preview. */
 @Composable
-fun LiveVideo(player: LivePlayer, modifier: Modifier = Modifier) {
+fun LiveVideo(player: LivePlayer, modifier: Modifier = Modifier, paused: Boolean = false) {
     val resize = player.resizeMode
     val cover = player.zapBlack
     val engine = player.exo
@@ -479,6 +479,9 @@ fun LiveVideo(player: LivePlayer, modifier: Modifier = Modifier) {
             update = { view ->
                 if (view.player !== engine) view.player = engine
                 view.resizeMode = resize
+                // A hidden texture stops redrawing the window every video frame, which is what makes the guide's grid
+                // stutter while the highlight moves. The picture comes back as soon as the grid is still again.
+                view.visibility = if (paused) android.view.View.INVISIBLE else android.view.View.VISIBLE
             },
             onRelease = { it.player = null },
             modifier = Modifier.fillMaxSize()
