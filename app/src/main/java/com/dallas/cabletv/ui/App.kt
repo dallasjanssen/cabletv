@@ -524,15 +524,6 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // A preview of another channel plays live, so the replay waits until the list closes.
     val replay = replayUrl?.takeIf { replayChannelId == current?.id && previewId == null }
     var previewBounds by remember { mutableStateOf<Rect?>(null) }
-    // The guide's live preview rests while the highlight moves, and comes back 350 ms after the last move.
-    var guideMoveTick by remember { mutableIntStateOf(0) }
-    var guideMoving by remember { mutableStateOf(false) }
-    LaunchedEffect(guideMoveTick) {
-        if (guideMoveTick == 0) return@LaunchedEffect
-        guideMoving = true
-        delay(350)
-        guideMoving = false
-    }
     // The channel keeps playing behind Home and in the guide's preview. Elsewhere it stops, so a
     // provider that allows one stream at a time can play movies.
     val liveActive = settings.hasLiveSource && screen in setOf(Screen.Live, Screen.Home, Screen.Guide)
@@ -1406,7 +1397,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 }
                 else -> Modifier.size(0.dp)
             }
-            LiveVideo(live, placement.zIndex(if (pip) 2f else 0f), paused = pip && guideMoving)
+            LiveVideo(live, placement.zIndex(if (pip) 2f else 0f))
         }
 
         Box(
@@ -1515,7 +1506,6 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onRecord = { ch, program -> record(ch, program) },
                         onToggleFavorite = toggleFavorite,
                         onPreviewBounds = { previewBounds = it },
-                        onMoved = { guideMoveTick++ },
                         showToast = showToast,
                         guideRefreshing = guideRefreshing,
                         onRefreshGuide = { refreshGuide() }
