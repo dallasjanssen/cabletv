@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -185,6 +186,8 @@ fun tvDeviceName(context: Context): String =
  */
 object HomeAssistantReporter {
     private const val SETTLE_MS = 1_500L
+    private const val FAVORITES_REFRESH_MS = 10 * 60_000L
+    private var favoritesRefreshedAt = 0L
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     private val http = OkHttpClient.Builder()
@@ -228,8 +231,22 @@ object HomeAssistantReporter {
         favorites?.let { schedule(favoritesBox, favoritesJson(device, it), SETTLE_MS) }
     }
 
+    /**
+     * Home Assistant forgets the favorite lists when it restarts, because the automation fills them at
+     * run time. Sending them again now and then, with the next report, puts them back.
+     */
+    private fun refreshFavoritesIfStale() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - favoritesRefreshedAt < FAVORITES_REFRESH_MS) return
+        favoritesRefreshedAt = now
+        val list = favorites ?: return
+        favoritesBox.lastSent = null
+        schedule(favoritesBox, favoritesJson(device, list), SETTLE_MS)
+    }
+
     /** What [who] is showing now. */
     fun report(who: String, newState: String, newInfo: NowPlayingInfo?) {
+        refreshFavoritesIfStale()
         owner = who
         state = newState
         info = newInfo
@@ -255,6 +272,7 @@ object HomeAssistantReporter {
     /** The favorite channels on this TV. Sent at start and whenever they change. */
     fun reportFavorites(list: List<FavoriteChannel>) {
         favorites = list
+        favoritesRefreshedAt = SystemClock.elapsedRealtime()
         schedule(favoritesBox, favoritesJson(device, list), SETTLE_MS)
     }
 
