@@ -7,6 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -45,6 +48,8 @@ import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.data.HomeAssistantReporter
 import com.dallas.cabletv.data.displayHost
+import com.dallas.cabletv.data.maskUrlForDisplay
+import com.dallas.cabletv.data.CrashLog
 import com.dallas.cabletv.data.maskedLogin
 import com.dallas.cabletv.data.friendlyError
 import com.dallas.cabletv.data.isWebhookUrl
@@ -82,107 +87,43 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
-enum class SettingsPane(val label: String, val icon: ImageVector) {
-    Phone("Set up with your phone", TvIcons.Phone),
-    Live("Live TV", TvIcons.Tv),
-    Picture("Picture & sound", TvIcons.Tv),
-    Library("Movies & Shows", TvIcons.Film),
-    Channels("Channel list", TvIcons.Eye),
-    Profiles("Profiles", TvIcons.People),
-    Lock("Parental lock", TvIcons.Lock),
-    Recordings("Recordings", TvIcons.Download),
-    HomeAssistant("Home Assistant", TvIcons.Home),
-    Backup("Backup & restore", TvIcons.Download),
-    Updates("Updates", TvIcons.Download)
+/** The five groups on the left of Settings. Each holds one or more sections, shown as tabs above the page. */
+enum class SettingsGroup(val label: String, val icon: ImageVector) {
+    Sources("Sources", TvIcons.Tv),
+    Channels("Channels", TvIcons.Eye),
+    Playback("Playback", TvIcons.Film),
+    Household("Household", TvIcons.People),
+    System("System", TvIcons.Download)
 }
-
-/** Adds http:// to an address typed without a scheme, such as 192.168.1.5:8096. */
-private fun withHttpScheme(address: String): String {
-    val t = address.trim()
-    if (t.isEmpty() || Regex("^[A-Za-z][A-Za-z0-9+.-]*://").containsMatchIn(t)) return t
-    return "http://$t"
-}
-
-private fun phoneBool(value: String?): Boolean =
-    value == "1" || value.equals("true", ignoreCase = true) || value.equals("on", ignoreCase = true)
 
 /**
- * Checks a TV provider login, a playlist, or a Stalker portal, and keeps whichever were filled in.
- * A provider login or portal that is already saved unchanged was checked when it was saved, so it
- * is not checked again. That way a new guide link saves even while the provider is down.
+ * The sections of Settings. Each belongs to one [SettingsGroup]. The order here is the order of the
+ * tabs inside a group. App.kt opens Settings on one of these, and the group follows from it.
  */
-suspend fun checkLiveLogin(
-    current: Settings,
-    server: String,
-    user: String,
-    pass: String,
-    m3u: String,
-    stalkerUrl: String = "",
-    stalkerMac: String = "",
-    epgUrl: String = ""
-): Settings =
-    withContext(Dispatchers.IO) {
-        val playlist = withHttpScheme(m3u)
-        val portal = withHttpScheme(stalkerUrl)
-        var mac = stalkerMac.trim()
-        val guides = epgAddresses(epgUrl)
-        if (epgUrl.isNotBlank()) {
-            require(guides.isNotEmpty()) { "The guide link needs to start with http:// or https://" }
-        }
-        // A pasted playlist link in the server field fills in a blank username and password.
-        val (xs, xu, xp) = if (server.isNotBlank() || user.isNotBlank() || pass.isNotBlank()) {
-            xtreamLoginFields(server, user, pass)
-        } else {
-            Triple("", "", "")
-        }
-        val hasPortal = xs.isNotEmpty() || xu.isNotEmpty() || xp.isNotEmpty()
-        val hasStalker = portal.isNotEmpty() || mac.isNotEmpty()
-        var expiry = current.subscriptionExpiryMs
-        if (hasPortal) {
-            require(xs.isNotEmpty() && xu.isNotEmpty() && xp.isNotEmpty()) { "Fill in the server, username and password" }
-            val unchanged = current.hasXtream && xs == current.xtreamServer && xu == current.xtreamUser && xp == current.xtreamPass
-            if (!unchanged) {
-                val client = XtreamClient(xs, xu, xp)
-                client.requireActive()
-                expiry = client.subscriptionExpiryMs()
-            }
-        }
-        if (hasStalker) {
-            require(portal.isNotEmpty() && mac.isNotEmpty()) { "Enter the portal address and the MAC address" }
-            val normalized = runCatching { normalizeStalkerMac(mac) }.getOrNull()
-            require(normalized != null) { "The MAC address should look like 00:1A:79:12:34:56" }
-            mac = normalized
-            val savedMac = runCatching { normalizeStalkerMac(current.stalkerMac) }.getOrDefault(current.stalkerMac)
-            val unchanged = current.hasStalker && portal == current.stalkerUrl && mac == savedMac
-            if (!unchanged) StalkerClient(portal, mac).connect()
-        }
-        if (!hasPortal && playlist.isEmpty() && !hasStalker) {
-            require(guides.isEmpty()) { "The guide link is ready, but the channels still need a provider login or a playlist" }
-            require(false) { "Enter a provider login, a playlist link, or a portal" }
-        }
-        current.copy(
-            xtreamServer = xs,
-            xtreamUser = xu,
-            xtreamPass = xp,
-            m3uUrl = playlist,
-            epgUrl = guides.joinToString(","),
-            stalkerUrl = portal,
-            stalkerMac = mac,
-            subscriptionExpiryMs = expiry
-        )
-    }
+enum class SettingsPane(val label: String, val icon: ImageVector, val group: SettingsGroup) {
+    Live("Live TV", TvIcons.Tv, SettingsGroup.Sources),
+    Library("Movies & Shows", TvIcons.Film, SettingsGroup.Sources),
+    Channels("Channel list", TvIcons.Eye, SettingsGroup.Channels),
+    Picture("Picture & sound", TvIcons.Tv, SettingsGroup.Playback),
+    Recordings("Recordings", TvIcons.Download, SettingsGroup.Playback),
+    Profiles("Profiles", TvIcons.People, SettingsGroup.Household),
+    Lock("Parental lock", TvIcons.Lock, SettingsGroup.Household),
+    Phone("Set up with your phone", TvIcons.Phone, SettingsGroup.Household),
+    Updates("Updates", TvIcons.Download, SettingsGroup.System),
+    Backup("Backup & restore", TvIcons.Download, SettingsGroup.System),
+    HomeAssistant("Home Assistant", TvIcons.Home, SettingsGroup.System);
 
-/** Signs in to Jellyfin and returns the settings to save. The password is used once and not stored. */
-suspend fun signInJellyfin(current: Settings, server: String, user: String, pass: String): Settings =
-    withContext(Dispatchers.IO) {
-        val js = withHttpScheme(server).trimEnd('/')
-        require(js.isNotEmpty() && user.isNotBlank()) { "Enter the server address and username" }
-        val (token, userId) = JellyfinClient.login(js, user.trim(), pass)
-        current.copy(jellyfinServer = js, jellyfinToken = token, jellyfinUserId = userId)
+    companion object {
+        /** The sections of [group], in tab order. */
+        fun of(group: SettingsGroup): List<SettingsPane> = entries.filter { it.group == group }
     }
+}
+
+internal fun phoneBool(value: String?): Boolean =
+    value == "1" || value.equals("true", ignoreCase = true) || value.equals("on", ignoreCase = true)
 
 /** What the person has typed but not saved yet. Phone setup fills these in too. */
-private class Drafts(s: Settings) {
+internal class Drafts(s: Settings) {
     var xs by mutableStateOf(s.xtreamServer)
     var xu by mutableStateOf(s.xtreamUser)
     var xp by mutableStateOf(s.xtreamPass)
@@ -525,12 +466,23 @@ fun SettingsScreen(
         "ha" to latest.homeAssistantWebhook
     )
 
-    val listRequesters = remember { SettingsPane.entries.associateWith { FocusRequester() } }
+    val groupRequesters = remember { SettingsGroup.entries.associateWith { FocusRequester() } }
+    val sectionRequesters = remember { SettingsPane.entries.associateWith { FocusRequester() } }
     val focusManager = LocalFocusManager.current
+    val group = pane.group
     LaunchedEffect(Unit) {
         withFrameNanos { }
-        runCatching { listRequesters.getValue(pane).requestFocus() }
+        runCatching { groupRequesters.getValue(pane.group).requestFocus() }
     }
+    // Coming back to the group list on a narrow screen puts the highlight on the group just left.
+    LaunchedEffect(narrowOpen) {
+        if (!narrowOpen) {
+            withFrameNanos { }
+            runCatching { groupRequesters.getValue(pane.group).requestFocus() }
+        }
+    }
+    // Back from inside a group returns to the group list. Back again leaves for the tab bar.
+    var insideGroup by remember { mutableStateOf(false) }
 
     // These panes can list thousands of groups, so they scroll as lazy lists of their own.
     val lazyPane = pane == SettingsPane.Channels || pane == SettingsPane.Lock
@@ -570,7 +522,7 @@ fun SettingsScreen(
                 ) { arrangingChannel = it }
                 SettingsPane.Profiles -> ProfilesPane(profiles, activeProfileId, onSwitchProfile, onAddProfile, onRemoveProfile, showToast)
                 SettingsPane.Lock -> LockPane(pinSet, onSetPin, onRemovePin, settings, allChannels, vodCategories, onSave)
-                SettingsPane.Recordings -> RecordingsPane(listRequesters.getValue(SettingsPane.Recordings))
+                SettingsPane.Recordings -> RecordingsPane(groupRequesters.getValue(SettingsGroup.Playback))
                 SettingsPane.HomeAssistant -> HomeAssistantPane(settings, drafts, onSave)
                 SettingsPane.Backup -> BackupPane(
                     busy = backupBusy,
@@ -583,26 +535,32 @@ fun SettingsScreen(
             }
         }
 
+        BackHandler(enabled = !narrow && insideGroup && !arrangingChannel) {
+            runCatching { groupRequesters.getValue(pane.group).requestFocus() }
+        }
+
         if (narrow) {
             if (!narrowOpen) {
                 Column(Modifier.fillMaxSize().padding(top = 60.dp).padding(horizontal = side).verticalScroll(rememberScrollState())) {
-                    SettingsPane.entries.forEach { p ->
-                        PaneListItem(p, selected = false, Modifier.focusRequester(listRequesters.getValue(p))) {
-                            pane = p
+                    SettingsGroup.entries.forEach { g ->
+                        PaneListItem(g.label, g.icon, selected = false, Modifier.focusRequester(groupRequesters.getValue(g)).testTag("settings-group-${g.name}")) {
+                            pane = SettingsPane.of(g).first()
                             narrowOpen = true
                         }
                     }
                 }
             } else {
-                key(pane) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(top = 60.dp)
-                            .padding(horizontal = side)
-                            .then(if (lazyPane) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp))
-                    ) {
-                        paneContent()
+                Column(Modifier.fillMaxSize().padding(top = 60.dp).padding(horizontal = side)) {
+                    SectionTabs(group, pane, sectionRequesters, onSelect = { pane = it }, onEnter = { focusManager.moveFocus(FocusDirection.Down) })
+                    key(pane) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .then(if (lazyPane) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp))
+                        ) {
+                            paneContent()
+                        }
                     }
                 }
             }
@@ -612,39 +570,53 @@ fun SettingsScreen(
                     Modifier
                         .padding(start = side - 12.dp)
                         .width(262.dp)
-                        .focusProperties { enter = { listRequesters.getValue(pane) } }
+                        .focusProperties { enter = { groupRequesters.getValue(pane.group) } }
                         .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    SettingsPane.entries.forEach { p ->
+                    SettingsGroup.entries.forEach { g ->
                         PaneListItem(
-                            p,
-                            selected = p == pane,
-                            modifier = Modifier.focusRequester(listRequesters.getValue(p)),
-                            onFocus = { pane = p }
+                            g.label,
+                            g.icon,
+                            selected = g == group,
+                            modifier = Modifier
+                                .focusRequester(groupRequesters.getValue(g))
+                                .testTag("settings-group-${g.name}")
+                                .focusProperties {
+                                    // A group with tabs is entered on its tab, not on whatever sits level with the group.
+                                    if (SettingsPane.of(g).size > 1) {
+                                        right = sectionRequesters.getValue(if (pane.group == g) pane else SettingsPane.of(g).first())
+                                    }
+                                },
+                            onFocus = { if (pane.group != g) pane = SettingsPane.of(g).first() }
                         ) {
-                            pane = p
-                            // OK on a section moves into it.
+                            // OK on a group moves into it.
                             focusManager.moveFocus(FocusDirection.Right)
                         }
                     }
                 }
                 Spacer(Modifier.width(22.dp))
-                key(pane) {
-                    Column(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .focusProperties {
-                                exit = { dir -> if (dir == FocusDirection.Left) listRequesters.getValue(pane) else FocusRequester.Default }
-                            }
-                            .focusGroup()
-                            .then(
-                                if (lazyPane) Modifier.padding(end = side)
-                                else Modifier.verticalScroll(rememberScrollState()).padding(end = side, bottom = 24.dp)
-                            )
-                    ) {
-                        paneContent()
+                Column(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onFocusChanged { insideGroup = it.hasFocus }
+                        .focusProperties {
+                            exit = { dir -> if (dir == FocusDirection.Left) groupRequesters.getValue(pane.group) else FocusRequester.Default }
+                        }
+                        .focusGroup()
+                        .padding(end = side)
+                ) {
+                    SectionTabs(group, pane, sectionRequesters, onSelect = { pane = it }, onEnter = { focusManager.moveFocus(FocusDirection.Down) })
+                    key(pane) {
+                        Column(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .then(if (lazyPane) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp))
+                        ) {
+                            paneContent()
+                        }
                     }
                 }
             }
@@ -652,8 +624,46 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * The sections of one group as a row of tabs above the page. A group with a single section shows
+ * no tabs. Moving onto a tab shows its section, and OK moves down into the page.
+ */
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun PaneListItem(p: SettingsPane, selected: Boolean, modifier: Modifier, onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
+internal fun SectionTabs(
+    group: SettingsGroup,
+    current: SettingsPane,
+    requesters: Map<SettingsPane, FocusRequester>,
+    onSelect: (SettingsPane) -> Unit,
+    onEnter: () -> Unit
+) {
+    val sections = SettingsPane.of(group)
+    if (sections.size < 2) return
+    Row(
+        Modifier
+            .padding(bottom = 14.dp)
+            .horizontalScroll(rememberScrollState())
+            .focusProperties { enter = { requesters.getValue(current) } }
+            .focusGroup(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        sections.forEach { p ->
+            Focusable(
+                onClick = onEnter,
+                modifier = Modifier.height(38.dp).focusRequester(requesters.getValue(p)).testTag("settings-tab-${p.name}"),
+                shape = RoundedCornerShape(19.dp),
+                color = if (p == current) Tv.Surface2 else Color.Transparent,
+                onFocus = { if (it && p != current) onSelect(p) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(p.label, style = TvType.SmallStrong, maxLines = 1, modifier = Modifier.padding(horizontal = 16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun PaneListItem(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
     Focusable(
         onClick = onClick,
         modifier = modifier.fillMaxWidth().height(42.dp),
@@ -663,968 +673,10 @@ private fun PaneListItem(p: SettingsPane, selected: Boolean, modifier: Modifier,
         contentAlignment = Alignment.CenterStart
     ) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(p.icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = if (LocalFocused.current) Tv.FocusInk else Tv.Ink2)
+            Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = if (LocalFocused.current) Tv.FocusInk else Tv.Ink2)
             Spacer(Modifier.width(12.dp))
-            Text(p.label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
 
-@Composable
-internal fun PaneTitle(title: String, lead: String) {
-    Text(title, style = TvType.Headline)
-    Spacer(Modifier.height(4.dp))
-    Text(lead, style = TvType.Small, color = Tv.Ink2, modifier = Modifier.widthIn(max = 560.dp))
-    Spacer(Modifier.height(14.dp))
-}
-
-@Composable
-private fun Message(text: String?) {
-    if (text == null) return
-    Text(text, style = TvType.SmallStrong, color = Tv.Ink2, modifier = Modifier.padding(top = 10.dp).widthIn(max = 560.dp))
-}
-
-@Composable
-private fun PhonePane(
-    message: String?,
-    currentValues: () -> Map<String, String>,
-    backupJson: () -> String,
-    onReceived: (Map<String, String>) -> Unit,
-    pairedPhones: List<PairedPhone>?,
-    onRemovePhone: (String) -> Unit
-) {
-    PaneTitle(
-        "Set up with your phone",
-        "Typing with a remote is slow. Show a code, scan it, and manage setup, customizations, and backups from your phone."
-    )
-    PhoneSignInPanel(autoStart = false, onReceived = onReceived, currentValues = currentValues, backupJson = backupJson)
-    Message(message)
-    if (pairedPhones != null) PairedPhonesSection(pairedPhones, onRemovePhone)
-}
-
-/**
- * The phones that can control this TV, each with a Remove button. Removing one takes effect at
- * once: its open connections close and it has to pair again. The highlight moves to the next
- * phone, since the row it was on is gone.
- */
-@Composable
-private fun PairedPhonesSection(phones: List<PairedPhone>, onRemove: (String) -> Unit) {
-    Spacer(Modifier.height(24.dp))
-    Text("Paired phones", style = TvType.Headline)
-    Spacer(Modifier.height(8.dp))
-    if (phones.isEmpty()) {
-        Text(
-            "No phones paired yet. Open Cable TV on your phone to pair it.",
-            style = TvType.Small,
-            color = Tv.Ink2,
-            modifier = Modifier.widthIn(max = 560.dp)
-        )
-        return
-    }
-    val rowFocus = remember { mutableMapOf<String, FocusRequester>() }
-    var focusAfterRemove by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(focusAfterRemove) {
-        val id = focusAfterRemove ?: return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { rowFocus[id]?.requestFocus() }
-        focusAfterRemove = null
-    }
-    val dateFormat = remember { DateTimeFormatter.ofPattern("d MMM yyyy").withZone(ZoneId.systemDefault()) }
-    Column(Modifier.widthIn(max = 560.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        phones.forEachIndexed { i, phone ->
-            key(phone.fingerprint) {
-                val requester = rowFocus.getOrPut(phone.fingerprint) { FocusRequester() }
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Tv.Surface)
-                        .padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(phone.name.ifBlank { "Phone" }, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (phone.pairedAt > 0L) {
-                            Text("Paired ${dateFormat.format(Instant.ofEpochMilli(phone.pairedAt))}", style = TvType.Caption, color = Tv.Ink3)
-                        }
-                    }
-                    PillButton("Remove", {
-                        focusAfterRemove = (phones.getOrNull(i + 1) ?: phones.getOrNull(i - 1))?.fingerprint
-                        onRemove(phone.fingerprint)
-                    }, modifier = Modifier.focusRequester(requester))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LivePane(
-    settings: Settings,
-    channelCount: Int,
-    drafts: Drafts,
-    busy: Boolean,
-    message: String?,
-    guideRefreshing: Boolean,
-    onRefreshGuide: () -> Unit,
-    onSave: () -> Unit,
-    onSignOut: () -> Unit
-) {
-    PaneTitle("Live TV", "Your TV provider login. Channels come from here. If your provider gave you a separate guide link, paste it in Guide URL. A full playlist link pasted into Server fills in the username and password.")
-    if (settings.hasLiveSource) {
-        StatusChip(if (channelCount > 0) "Connected · $channelCount channels" else "Connected", ok = true)
-    } else {
-        StatusChip("Not set up", ok = false)
-    }
-    Spacer(Modifier.height(12.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Server", drafts.xs, placeholder = "http://example.com:8080", display = ::displayHost) { drafts.xs = it }
-        SettingsField("Username", drafts.xu, display = ::maskedLogin) { drafts.xu = it }
-        SettingsField("Password", drafts.xp, secret = true) { drafts.xp = it }
-        SettingsField("Playlist link", drafts.m3u, placeholder = "Optional, kept alongside a login", display = ::displayHost) { drafts.m3u = it }
-        SettingsField("Guide URL", drafts.epg, placeholder = "https://example.com/epg.xml", display = ::displayHost) { drafts.epg = it }
-        SettingsField("Stalker portal", drafts.su, placeholder = "http://portal.example/stalker_portal", display = ::displayHost) { drafts.su = it }
-        SettingsField("MAC address", drafts.sm, placeholder = "00:1A:79:00:00:00") { drafts.sm = it }
-    }
-    if (settings.subscriptionExpiryMs > 0L && settings.hasXtream) {
-        Spacer(Modifier.height(8.dp))
-        val ended = settings.subscriptionExpiryMs < System.currentTimeMillis()
-        Text(
-            (if (ended) "Subscription ended " else "Subscription until ") + expiryLabel(settings.subscriptionExpiryMs),
-            style = TvType.Small,
-            color = Tv.Ink2
-        )
-    }
-    Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton(if (busy) "Checking" else "Check and save", onSave, icon = TvIcons.Check, enabled = !busy)
-        if (settings.hasLiveSource) ConfirmButton("Sign out", "Press again to sign out", onSignOut)
-    }
-    if (settings.hasLiveSource) {
-        Spacer(Modifier.height(10.dp))
-        PillButton(
-            if (guideRefreshing) "Refreshing" else "Refresh guide",
-            onRefreshGuide,
-            icon = TvIcons.Replay,
-            enabled = !guideRefreshing
-        )
-    }
-    Message(message)
-}
-
-@Composable
-private fun LibraryPane(
-    signedIn: Boolean,
-    drafts: Drafts,
-    busy: Boolean,
-    message: String?,
-    onSave: () -> Unit,
-    onSignOut: () -> Unit,
-    nextUpDays: Int,
-    onNextUpDays: (Int) -> Unit
-) {
-    PaneTitle("Movies & Shows", "Add your Jellyfin server to see your own library. Movies and shows from your TV provider appear on their own.")
-    if (signedIn) StatusChip("Signed in to Jellyfin", ok = true) else StatusChip("Jellyfin is not set up", ok = false)
-    Spacer(Modifier.height(12.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SettingsField("Jellyfin server", drafts.js, placeholder = "http://192.168.1.20:8096", display = ::displayHost) { drafts.js = it }
-        SettingsField("Username", drafts.ju, placeholder = if (signedIn) "Only to sign in again" else "", display = ::maskedLogin) { drafts.ju = it }
-        SettingsField("Password", drafts.jp, secret = true, placeholder = "Used once, never stored") { drafts.jp = it }
-    }
-    Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton(if (busy) "Signing in" else "Sign in", onSave, icon = TvIcons.Check, enabled = !busy)
-        if (signedIn) ConfirmButton("Sign out", "Press again to sign out", onSignOut)
-    }
-    Message(message)
-    if (signedIn) {
-        Spacer(Modifier.height(18.dp))
-        SectionLabel("Next up")
-        // Saves as soon as it changes, like the other settings on this page.
-        CycleRow(
-            "Look back",
-            nextUpLabel(nextUpDays),
-            "Shows watched within this long stay in the Next up row on Home."
-        ) {
-            val at = NEXT_UP_CHOICES.indexOf(nextUpDays)
-            onNextUpDays(NEXT_UP_CHOICES[(if (at < 0) 0 else at + 1) % NEXT_UP_CHOICES.size])
-        }
-    }
-}
-
-/** The Next Up windows the setting cycles through. Zero means no limit. */
-private val NEXT_UP_CHOICES = listOf(7, 30, 90, 0)
-
-private fun nextUpLabel(days: Int): String = when {
-    days <= 0 -> "No limit"
-    days == 1 -> "1 day"
-    else -> "$days days"
-}
-
-@Composable
-private fun ChannelsPane(
-    settings: Settings,
-    allChannels: List<LiveChannel>,
-    hiddenFilters: String,
-    onHiddenFilters: (String) -> Unit,
-    onSave: (Settings) -> Unit,
-    arranging: Boolean,
-    onArranging: (Boolean) -> Unit
-) {
-    val player = rememberPlayerOptionsEditor()
-    var query by rememberSaveable { mutableStateOf("") }
-    var pickedId by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(arranging) {
-        if (!arranging) pickedId = null
-    }
-    val picked = allChannels.firstOrNull { it.id == pickedId }
-    val hidden = remember(hiddenFilters) { hiddenFilters.split(',').map { it.trim().uppercase() }.filter { it.isNotEmpty() }.toSet() }
-    fun toggle(term: String) {
-        val set = hidden.toMutableSet()
-        if (!set.remove(term)) set.add(term)
-        onHiddenFilters(set.joinToString(","))
-    }
-    // Worked out once per channel list. Groups that differ only in case share one switch,
-    // since hiding matches either.
-    val filters = remember(allChannels) {
-        val (prefixes, categories) = channelFilters(allChannels)
-        prefixes to categories.groupBy { it.term }.map { (term, same) -> ChannelFilter(term, same.first().label, same.sumOf { it.count }) }
-    }
-    val (prefixes, categories) = filters
-    // A lazy list, so a provider with a thousand groups does not compose them all at once.
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        val open = picked
-        if (open != null) {
-            item(key = "one-channel") {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PaneTitle("One channel", "Hide it, block it, move it, put it in a group, or give it a guide id.")
-                    ChannelEditor(open, allChannels, player) { onArranging(false) }
-                }
-            }
-            return@LazyColumn
-        }
-        item(key = "title") {
-            Column { PaneTitle("Channel list", "Hidden groups are for this profile. A new profile starts from the list saved here the first time.") }
-        }
-        item(key = "find") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionLabel("One channel", Modifier.padding(top = 4.dp, bottom = 2.dp))
-                if (allChannels.isEmpty()) {
-                    SettingsNote("Connect live TV to hide, block, move, or group one channel.")
-                } else {
-                    SettingsNote("Type a name, a group, or a channel number.")
-                    SettingsField("Find a channel", query, placeholder = "Name, group, or number") { query = it }
-                }
-            }
-        }
-        if (allChannels.isNotEmpty()) {
-            val trimmed = query.trim()
-            val tooShort = trimmed.isNotEmpty() && trimmed.length < 2 && trimmed.toIntOrNull() == null
-            val matches = channelMatches(allChannels, query, 41)
-            val shown = matches.take(40)
-            if (tooShort) {
-                item(key = "find-short") { Message("Type at least two letters, or a channel number.") }
-            } else if (trimmed.isNotEmpty() && shown.isEmpty()) {
-                item(key = "find-none") { Message("No channel matches.") }
-            }
-            itemsIndexed(shown, key = { index, ch -> "find:$index:${ch.id}" }) { _, ch ->
-                ChannelPickRow(ch, ch.id in player.options.hiddenIds, ch.id in player.options.blockedIds) {
-                    pickedId = ch.id
-                    onArranging(true)
-                }
-            }
-            if (matches.size > 40) {
-                item(key = "find-more") { Message("Keep typing to see a shorter list.") }
-            }
-        }
-        item(key = "player") {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                SectionLabel("Names", Modifier.padding(top = 12.dp, bottom = 2.dp))
-                SettingsNote("Extra prefixes and suffixes to remove, separated by commas.")
-                SettingsField("Extra prefixes", player.options.namePrefixes, placeholder = "US:, UK:") { text ->
-                    player.update { it.copy(namePrefixes = text) }
-                }
-                SettingsField("Extra suffixes", player.options.nameSuffixes, placeholder = "| HD, | FHD") { text ->
-                    player.update { it.copy(nameSuffixes = text) }
-                }
-                SectionLabel("Logos", Modifier.padding(top = 12.dp, bottom = 2.dp))
-                SettingsField("Logos folder", player.options.logoFolder, placeholder = "Folder of picture files") { text ->
-                    player.update { it.copy(logoFolder = text) }
-                }
-                LogoPriorityRow(player.options.logoPriority) { priority ->
-                    player.update { it.copy(logoPriority = priority) }
-                }
-                SectionLabel("Guide", Modifier.padding(top = 12.dp, bottom = 2.dp))
-                SettingsNote("The offset is in minutes, up to 12 hours either way. A negative number means the guide is ahead. 0 days or 0 hours means automatic.")
-                IntSetting("Guide time offset", player.options.epgOffsetMinutes, "Minutes", -720..720) { n ->
-                    player.update { it.copy(epgOffsetMinutes = n) }
-                }
-                IntSetting("Days to keep", player.options.epgPastDays, "0 means automatic", 0..14) { n ->
-                    player.update { it.copy(epgPastDays = n) }
-                }
-                IntSetting("Update every", player.options.epgUpdateHours, "Hours. 0 means automatic", 0..168) { n ->
-                    player.update { it.copy(epgUpdateHours = n) }
-                }
-                SwitchRow("Update the guide when the app opens", null, player.options.epgUpdateOnStart) {
-                    player.update { it.copy(epgUpdateOnStart = !it.epgUpdateOnStart) }
-                }
-                SectionLabel("On screen", Modifier.padding(top = 12.dp, bottom = 2.dp))
-                SwitchRow("Open the last channel", null, player.options.openLastChannel) {
-                    player.update { it.copy(openLastChannel = !it.openLastChannel) }
-                }
-                SwitchRow("Show channel numbers", null, player.options.showChannelNumbers) {
-                    player.update { it.copy(showChannelNumbers = !it.showChannelNumbers) }
-                }
-                SwitchRow("Show channel names", null, player.options.showChannelNames) {
-                    player.update { it.copy(showChannelNames = !it.showChannelNames) }
-                }
-                SwitchRow("Show the catch-up mark", null, player.options.showCatchupMark) {
-                    player.update { it.copy(showCatchupMark = !it.showCatchupMark) }
-                }
-                SwitchRow("Two-line names", null, player.options.twoLineNames) {
-                    player.update { it.copy(twoLineNames = !it.twoLineNames) }
-                }
-                SwitchRow("Two-line programme titles", null, player.options.twoLineTitles) {
-                    player.update { it.copy(twoLineTitles = !it.twoLineTitles) }
-                }
-                SwitchRow("Sort channels by how often they are watched", null, player.options.sortByWatchTime) {
-                    player.update { it.copy(sortByWatchTime = !it.sortByWatchTime) }
-                }
-            }
-        }
-        if (allChannels.isEmpty()) {
-            item(key = "empty") { Message("Connect live TV to choose which groups show.") }
-        } else {
-            if (prefixes.isNotEmpty()) {
-                item(key = "countries") { SectionLabel("Countries to show", Modifier.padding(top = 12.dp, bottom = 2.dp)) }
-                items(prefixes, key = { "p:" + it.term }) { f ->
-                    SwitchRow(f.label, channelCount(f.count), f.term !in hidden) { toggle(f.term) }
-                }
-            }
-            if (categories.isNotEmpty()) {
-                item(key = "groups") { SectionLabel("Groups to show", Modifier.padding(top = 12.dp, bottom = 2.dp)) }
-                items(categories, key = { "g:" + it.term }) { f ->
-                    SwitchRow(f.label, channelCount(f.count), f.term !in hidden) { toggle(f.term) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChannelPickRow(channel: LiveChannel, hidden: Boolean, blocked: Boolean, onPick: () -> Unit) {
-    val marks = listOfNotNull(if (hidden) "Hidden" else null, if (blocked) "Blocked" else null).joinToString(", ")
-    Focusable(
-        onClick = onPick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-        shape = RoundedCornerShape(10.dp),
-        color = Tv.Surface,
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${channel.number}", style = TvType.SmallStrong, modifier = Modifier.width(52.dp), maxLines = 1)
-            Text(
-                channel.name,
-                style = TvType.BodyStrong,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (marks.isNotEmpty()) {
-                Spacer(Modifier.width(12.dp))
-                Text(marks, style = TvType.Caption, color = ink3, maxLines = 1)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfilesPane(
-    profiles: List<Profile>,
-    activeId: String,
-    onSwitch: (String) -> Unit,
-    onAdd: (String) -> Unit,
-    onRemove: (String) -> Unit,
-    showToast: (String) -> Unit
-) {
-    PaneTitle("Profiles", "Each person gets their own favorites, recently watched channels and resume points. Switch from the name at the top right.")
-    var newName by remember { mutableStateOf("") }
-    val rowFocus = remember { mutableMapOf<String, FocusRequester>() }
-    // A removed row takes the highlight with it, so it moves to the profile next to it.
-    var focusAfterRemove by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(focusAfterRemove) {
-        val id = focusAfterRemove ?: return@LaunchedEffect
-        withFrameNanos { }
-        runCatching { rowFocus[id]?.requestFocus() }
-        focusAfterRemove = null
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        profiles.forEachIndexed { i, p ->
-            key(p.id) {
-                val requester = rowFocus.getOrPut(p.id) { FocusRequester() }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Focusable(
-                        onClick = {
-                            onSwitch(p.id)
-                            showToast("Switched to ${p.name}")
-                        },
-                        modifier = Modifier.weight(1f).height(46.dp).focusRequester(requester),
-                        shape = RoundedCornerShape(10.dp),
-                        color = Tv.Surface,
-                        contentAlignment = Alignment.CenterStart
-                    ) {
-                        Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(p.name, Modifier.size(26.dp))
-                            Spacer(Modifier.width(12.dp))
-                            Text(p.name, style = TvType.BodyStrong, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (p.id == activeId) "Watching now" else "Switch to this profile", style = TvType.Caption, color = ink3)
-                        }
-                    }
-                    if (p.id != ProfileStore.DEFAULT_ID) {
-                        ConfirmButton("Remove", "Press again", {
-                            focusAfterRemove = (profiles.getOrNull(i + 1) ?: profiles.getOrNull(i - 1))?.id
-                            onRemove(p.id)
-                        })
-                    }
-                }
-            }
-        }
-    }
-    Spacer(Modifier.height(16.dp))
-    SettingsField("New profile name", newName) { newName = it }
-    Spacer(Modifier.height(10.dp))
-    PillButton("Add profile", {
-        onAdd(newName)
-        showToast("Added ${newName.trim()}")
-        newName = ""
-    }, icon = TvIcons.Plus, enabled = newName.isNotBlank())
-}
-
-/** One switch in the Lock pane. [term] is what gets stored and matched. */
-private class LockGroup(val term: String, val label: String, val sub: String)
-
-/**
- * Live groups and movie and show categories, one switch per name whatever its case, sorted.
- * A blank group is "Other", the way the lock matches it.
- */
-private fun lockGroups(channels: List<LiveChannel>, vodCategories: List<String>): List<LockGroup> {
-    class Seen(val label: String, var live: Boolean, var vod: Boolean)
-    val byTerm = LinkedHashMap<String, Seen>()
-    fun add(name: String, live: Boolean) {
-        val label = name.trim().ifBlank { "Other" }
-        val seen = byTerm.getOrPut(label.uppercase()) { Seen(label, live = false, vod = false) }
-        if (live) seen.live = true else seen.vod = true
-    }
-    channels.forEach { add(it.group, live = true) }
-    vodCategories.forEach { add(it, live = false) }
-    return byTerm.map { (term, seen) ->
-        val sub = when {
-            seen.live && seen.vod -> "Channels, movies and shows"
-            seen.vod -> "Movies and shows"
-            else -> "Channels"
-        }
-        LockGroup(term, seen.label, sub)
-    }.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
-}
-
-@Composable
-private fun LockPane(
-    pinSet: Boolean,
-    onSetPin: () -> Unit,
-    onRemovePin: () -> Unit,
-    settings: Settings,
-    allChannels: List<LiveChannel>,
-    vodCategories: List<String>,
-    onSave: (Settings) -> Unit
-) {
-    val player = rememberPlayerOptionsEditor()
-    val locked = settings.lockedTerms.toSet()
-    val groups = remember(allChannels, vodCategories) { lockGroups(allChannels, vodCategories) }
-    // A lazy list, so a provider with a thousand groups does not compose them all at once.
-    LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item(key = "head") {
-            Column {
-                PaneTitle("Parental lock", "The PIN opens Settings. Groups marked below also need it before they play. Choose how long one correct PIN keeps them open.")
-                if (pinSet) StatusChip("On. Settings and locked groups need the PIN.", ok = true) else StatusChip("Off. Anyone can open Settings.", ok = false)
-                Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (pinSet) {
-                        PillButton("Change PIN", onSetPin, icon = TvIcons.Lock)
-                        PillButton("Turn off", onRemovePin)
-                    } else {
-                        PillButton("Set a PIN", onSetPin, icon = TvIcons.Lock)
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                PinGraceRow(player.options.pinGrace) { grace ->
-                    player.update { it.copy(pinGrace = grace) }
-                }
-            }
-        }
-        if (pinSet && groups.isNotEmpty()) {
-            item(key = "label") { SectionLabel("Need a PIN", Modifier.padding(top = 12.dp, bottom = 2.dp)) }
-            items(groups, key = { it.term }) { g ->
-                SwitchRow(g.label, g.sub, g.term in locked) {
-                    val set = settings.lockedTerms.toMutableSet()
-                    if (!set.remove(g.term)) set.add(g.term)
-                    onSave(settings.copy(lockedFilters = set.joinToString(",")))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BackupPane(
-    busy: Boolean,
-    message: String?,
-    onBackup: () -> Unit,
-    onRestore: () -> Unit,
-    onRestoreLink: (String) -> Unit
-) {
-    var link by rememberSaveable { mutableStateOf("") }
-    PaneTitle(
-        "Backup & restore",
-        "Save all settings to a file and bring them back later, including logins, profiles, favorites and resume points."
-    )
-    Text(
-        "Keep backups private. They include login details and access tokens.",
-        style = TvType.Small,
-        color = Tv.Ink2,
-        modifier = Modifier.widthIn(max = 560.dp)
-    )
-    Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton(if (busy) "Working" else "Backup now", onBackup, icon = TvIcons.Download, enabled = !busy)
-        PillButton(if (busy) "Working" else "Restore backup", onRestore, icon = TvIcons.Check, enabled = !busy)
-    }
-    Spacer(Modifier.height(14.dp))
-    SettingsNote("Paste a link that starts with http:// or https://. The backup is downloaded and restored here.")
-    Spacer(Modifier.height(8.dp))
-    SettingsField("Backup link", link, placeholder = "https://example.com/backup.json", display = ::displayHost) { link = it }
-    Spacer(Modifier.height(10.dp))
-    PillButton(if (busy) "Working" else "Restore from link", { onRestoreLink(link) }, icon = TvIcons.Download, enabled = !busy)
-    Message(message)
-}
-
-/** http:// or https://, with the scheme in lower case. Anything else is refused. */
-private fun backupHttpUrl(url: String): String? = when {
-    url.startsWith("https://", ignoreCase = true) -> "https://" + url.substring(8)
-    url.startsWith("http://", ignoreCase = true) -> "http://" + url.substring(7)
-    else -> null
-}
-
-private fun downloadBackup(url: String): String {
-    val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
-        .build()
-    val request = Request.Builder().url(url).header("User-Agent", "CableTV").build()
-    http.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) error("The link answered with error ${response.code}.")
-        val text = response.body?.string().orEmpty()
-        if (text.isBlank()) error("The link did not include a backup.")
-        return text
-    }
-}
-
-@Composable
-private fun RecordingsPane(fallbackFocus: FocusRequester) {
-    val context = LocalContext.current
-    val player = rememberPlayerOptionsEditor()
-    // A damaged recordings file must not take the pane down with it.
-    fun load(): List<Recording> = runCatching { RecordingStore(context.filesDir).list() }.getOrDefault(emptyList())
-    fun loadScheduled(): List<ScheduledRecording> = runCatching {
-        notStartedYet(RecordingStore(context.filesDir).schedule(), System.currentTimeMillis())
-    }.getOrDefault(emptyList())
-    var items by remember { mutableStateOf(load()) }
-    var scheduled by remember { mutableStateOf(loadScheduled()) }
-    var recordingNow by remember { mutableStateOf(RecordingService.isBusy()) }
-    var recordingTitle by remember { mutableStateOf(if (recordingNow) RecordingService.currentTitle() else null) }
-    var stopFocused by remember { mutableStateOf(false) }
-    val firstDelete = remember { FocusRequester() }
-    // The running recording is checked about once a second while this pane is open.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val busy = RecordingService.isBusy()
-            recordingTitle = if (busy) RecordingService.currentTitle() else null
-            // A scheduled recording leaves this list once its start has passed, so the list is read each tick.
-            scheduled = loadScheduled()
-            if (recordingNow && !busy) {
-                // It just finished, so its file is in the list now. The Stop button goes away.
-                val hadFocus = stopFocused
-                recordingNow = false
-                items = load()
-                scheduled = loadScheduled()
-                if (hadFocus) {
-                    withFrameNanos { }
-                    if (runCatching { firstDelete.requestFocus() }.isFailure) runCatching { fallbackFocus.requestFocus() }
-                }
-            } else {
-                recordingNow = busy
-            }
-            delay(1000)
-        }
-    }
-    PaneTitle("Recordings", "One recording at a time. A scheduled one starts while the app is open, and the file stays if you leave the picture. A provider that allows one connection may stop live TV while this runs.")
-    if (recordingNow) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatusChip(recordingTitle?.let { "Recording now: $it" } ?: "Recording now", ok = true, modifier = Modifier.weight(1f, fill = false))
-            PillButton("Stop recording", { RecordingService.stop(context) }, onFocus = { stopFocused = it })
-        }
-        Spacer(Modifier.height(14.dp))
-    }
-    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionLabel("Timing")
-        SettingsNote("Minutes. Starting early can be up to 30, and stopping late up to 60. A blank folder uses the app's private folder. A recording still needs the app open.")
-        IntSetting("Start early", player.options.recordPadStartMin, "Minutes", 0..30) { n ->
-            player.update { it.copy(recordPadStartMin = n) }
-        }
-        IntSetting("Stop late", player.options.recordPadEndMin, "Minutes", 0..60) { n ->
-            player.update { it.copy(recordPadEndMin = n) }
-        }
-        SettingsField("Recordings folder", player.options.recordingsFolder, placeholder = "App's private folder") { text ->
-            player.update { it.copy(recordingsFolder = text) }
-        }
-    }
-    Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        SectionLabel("Reminders")
-        SettingsNote("A reminder only appears while the app is open. Waking the device keeps the box from sleeping while the reminder is on screen.")
-        IntSetting("Remind before", player.options.remindLeadMin, "Minutes", 1..120) { n ->
-            player.update { it.copy(remindLeadMin = n) }
-        }
-        IntSetting("Reminder stays", player.options.reminderPopupSec, "Seconds", 5..120) { n ->
-            player.update { it.copy(reminderPopupSec = n) }
-        }
-        SwitchRow("Keep the box awake", "While the reminder is showing", player.options.reminderWakesDevice) {
-            player.update { it.copy(reminderWakesDevice = !it.reminderWakesDevice) }
-        }
-    }
-    // Scheduled recordings that have not started. Each can be cancelled here before it starts.
-    if (scheduled.isNotEmpty()) {
-        SectionLabel("Scheduled")
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            scheduled.forEach { item ->
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.title, style = TvType.BodyStrong, maxLines = 1)
-                        Text("${item.channelName}, from ${formatTime(item.start)}", style = TvType.Caption, color = Tv.Ink3)
-                    }
-                    PillButton("Cancel", {
-                        runCatching { RecordingStore(context.filesDir).removeSchedule(item.id) }
-                        scheduled = loadScheduled()
-                    })
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
-    }
-    if (items.isEmpty()) {
-        if (!recordingNow && scheduled.isEmpty()) Message("Nothing recorded yet. Pick a show in the guide and choose Record.")
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEachIndexed { i, item ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(item.title, style = TvType.BodyStrong, maxLines = 1)
-                    Text(item.channelName, style = TvType.Caption, color = Tv.Ink3)
-                }
-                PillButton("Delete", {
-                    runCatching { RecordingStore(context.filesDir).delete(item.id) }
-                    items = load()
-                }, modifier = if (i == 0) Modifier.focusRequester(firstDelete) else Modifier)
-            }
-        }
-    }
-}
-
-/**
- * Where this TV tells Home Assistant what is playing, and the links Home Assistant can open.
- * The webhook URL is easier to paste from the phone setup page than to type with a remote.
- */
-@Composable
-private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Settings) -> Unit) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val device = remember { tvDeviceName(context) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    val connected = settings.homeAssistantWebhook.isNotBlank()
-
-    // The typed address with http:// added when it has no scheme, or null after saying what is wrong.
-    fun typedUrl(): String? {
-        val url = normalizeWebhookUrl(drafts.ha)
-        if (!isWebhookUrl(url)) {
-            message = "The webhook URL needs to start with http:// or https://."
-            return null
-        }
-        return url
-    }
-
-    fun save() {
-        val url = typedUrl() ?: return
-        drafts.ha = url
-        onSave(settings.copy(homeAssistantWebhook = url))
-        message = if (url.isEmpty()) "Saved. Home Assistant is no longer told what is playing." else "Saved."
-    }
-
-    fun sendTest() {
-        val url = typedUrl() ?: return
-        if (url.isEmpty()) {
-            message = "Enter the webhook URL first."
-            return
-        }
-        val bodies = HomeAssistantReporter.snapshot()
-        busy = true
-        message = "Sending"
-        scope.launch {
-            // What is on screen, then the favorites. The first answer that is not a success is the one shown.
-            val result = withContext(Dispatchers.IO) {
-                val results = bodies.map { HomeAssistantReporter.sendNow(url, it) }
-                results.firstOrNull { r -> (r.getOrNull() ?: 0) !in 200..299 } ?: results.first()
-            }
-            busy = false
-            message = result.fold(
-                onSuccess = { code ->
-                    if (code in 200..299) "Sent, and Home Assistant answered. Check that your automation ran."
-                    else "Home Assistant answered with error $code. Check the address."
-                },
-                onFailure = { "Home Assistant did not answer. ${friendlyError(it)}" }
-            )
-        }
-    }
-
-    PaneTitle(
-        "Home Assistant",
-        "Home Assistant can see what is playing on this TV and turn on a channel. Paste the URL of an automation's Webhook trigger here, or send it from the phone setup page."
-    )
-    StatusChip(if (connected) "Telling Home Assistant what is playing" else "Not set up", ok = connected)
-    Spacer(Modifier.height(12.dp))
-    SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...", display = ::displayHost) { drafts.ha = it }
-    Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        PillButton("Save", { save() }, icon = TvIcons.Check)
-        PillButton(if (busy) "Sending" else "Send test", { sendTest() }, enabled = !busy)
-    }
-    Message(message)
-
-    SectionLabel("This TV", Modifier.padding(top = 22.dp, bottom = 6.dp))
-    Text(
-        "Reports itself as \"$device\". The name comes from the TV's own settings, under About, Device name.",
-        style = TvType.Small,
-        color = Tv.Ink2,
-        modifier = Modifier.widthIn(max = 560.dp)
-    )
-
-    SectionLabel("Channel links", Modifier.padding(top = 22.dp, bottom = 6.dp))
-    Text(
-        "Home Assistant opens these with the Android TV Remote integration. They start the app if it is closed.",
-        style = TvType.Small,
-        color = Tv.Ink2,
-        modifier = Modifier.widthIn(max = 560.dp)
-    )
-    Spacer(Modifier.height(8.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        LinkExample("cabletv://channel/12", "Channel number 12")
-        LinkExample("cabletv://channel/ESPN", "The channel named ESPN")
-        LinkExample("cabletv://live", "Live TV on the last channel")
-    }
-}
-
-@Composable
-private fun LinkExample(link: String, meaning: String) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            link,
-            style = TvType.SmallStrong.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-            modifier = Modifier.width(250.dp),
-            maxLines = 1
-        )
-        Text(meaning, style = TvType.Small, color = Tv.Ink2)
-    }
-}
-
-private fun expiryLabel(ms: Long): String =
-    java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
-        .format(java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy"))
-
-@Composable
-private fun UpdatesPane(
-    update: AppUpdater.Release?,
-    message: String?,
-    checking: Boolean,
-    installing: Boolean,
-    onCheck: () -> Unit,
-    onInstall: (AppUpdater.Release) -> Unit,
-    lastCrash: String?,
-    onClearCrash: () -> Unit
-) {
-    PaneTitle("Updates", "New versions come from your GitHub builds. Installing always asks you to confirm.")
-    if (update != null) {
-        StatusChip("Build ${update.versionCode} is ready. You have build ${BuildConfig.VERSION_CODE}.", ok = false)
-    } else {
-        StatusChip("You have build ${BuildConfig.VERSION_CODE}", ok = true)
-    }
-    Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (update != null) {
-            PillButton(
-                if (installing) "Downloading" else "Install build ${update.versionCode}",
-                { onInstall(update) },
-                icon = TvIcons.Download,
-                enabled = !installing
-            )
-        }
-        PillButton(if (checking) "Checking" else "Check for updates", onCheck, enabled = !checking)
-    }
-    Message(message)
-    if (lastCrash != null) {
-        SectionLabel("Last problem", Modifier.padding(top = 22.dp, bottom = 6.dp))
-        Text(
-            "The app closed unexpectedly. If you report it, include a photo of this.",
-            style = TvType.Small,
-            color = Tv.Ink2
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            lastCrash.lines().filter { it.isNotBlank() }.take(14).joinToString("\n"),
-            style = TvType.Caption.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
-            color = Tv.Ink2,
-            modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(Tv.Surface).padding(12.dp)
-        )
-        Spacer(Modifier.height(10.dp))
-        PillButton("Clear", onClearCrash)
-    }
-}
-
-private fun channelCount(n: Int) = if (n == 1) "1 channel" else "$n channels"
-
-/** A button that asks for a second press before doing something hard to undo. */
-@Composable
-private fun ConfirmButton(label: String, confirmLabel: String, onConfirm: () -> Unit) {
-    var armed by remember { mutableStateOf(false) }
-    LaunchedEffect(armed) {
-        if (armed) {
-            delay(4000)
-            armed = false
-        }
-    }
-    PillButton(if (armed) confirmLabel else label, {
-        if (armed) {
-            armed = false
-            onConfirm()
-        } else {
-            armed = true
-        }
-    }, onFocus = { if (!it) armed = false })
-}
-
-/** A labelled on and off switch. The whole row is one target, so OK flips it. */
-@Composable
-fun SwitchRow(label: String, sub: String?, checked: Boolean, onToggle: () -> Unit) {
-    Focusable(onClick = onToggle, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RoundedCornerShape(10.dp), color = Tv.Surface, contentAlignment = Alignment.CenterStart) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (sub != null) Text("  ·  $sub", style = TvType.Small, color = ink3, maxLines = 1)
-            }
-            Spacer(Modifier.width(12.dp))
-            val focused = LocalFocused.current
-            Box(
-                Modifier
-                    .size(38.dp, 22.dp)
-                    .clip(CircleShape)
-                    .background(if (checked) Tv.Ok else if (focused) Color(0xFFC9CED6) else Tv.Surface3)
-                    .padding(3.dp),
-                contentAlignment = if (checked) Alignment.CenterEnd else Alignment.CenterStart
-            ) {
-                Box(Modifier.size(16.dp).clip(CircleShape).background(if (checked) Color.White else Tv.Ink2))
-            }
-        }
-    }
-}
-
-/**
- * A text setting. Moving over it only highlights it, so the keyboard stays closed. OK starts
- * editing and opens the keyboard. Done or Back finishes and returns the highlight to the row.
- */
-@Composable
-fun SettingsField(
-    label: String,
-    value: String,
-    secret: Boolean = false,
-    placeholder: String = "",
-    /** How the row shows the value when it is not being edited. Editing always shows the full value. */
-    display: ((String) -> String)? = null,
-    onEditingFinished: (() -> Unit)? = null,
-    onChange: (String) -> Unit
-) {
-    var editing by remember { mutableStateOf(false) }
-    val row = remember { FocusRequester() }
-    val input = remember { FocusRequester() }
-    val scope = rememberCoroutineScope()
-
-    fun finish() {
-        onEditingFinished?.invoke()
-        editing = false
-        scope.launch {
-            withFrameNanos { }
-            runCatching { row.requestFocus() }
-        }
-    }
-
-    BackHandler(enabled = editing) { finish() }
-    LaunchedEffect(editing) {
-        if (editing) {
-            withFrameNanos { }
-            runCatching { input.requestFocus() }
-        }
-    }
-
-    Focusable(
-        onClick = { editing = true },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).focusRequester(row),
-        shape = RoundedCornerShape(10.dp),
-        color = if (editing) Tv.Surface3 else Tv.Surface,
-        contentAlignment = Alignment.CenterStart
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = TvType.Small, color = ink2, modifier = Modifier.width(150.dp), maxLines = 1)
-            if (editing) {
-                BasicTextField(
-                    value = value,
-                    onValueChange = onChange,
-                    singleLine = true,
-                    textStyle = TvType.BodyStrong.copy(color = Tv.Ink),
-                    cursorBrush = SolidColor(Tv.Accent),
-                    visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = if (secret) KeyboardType.Password else KeyboardType.Uri,
-                        imeAction = ImeAction.Done
-                    ),
-                    keyboardActions = KeyboardActions(onDone = { finish() }),
-                    modifier = Modifier.weight(1f).focusRequester(input)
-                )
-            } else {
-                Text(
-                    when {
-                        value.isEmpty() -> placeholder.ifEmpty { "Not set" }
-                        secret -> "•".repeat(value.length.coerceAtMost(16))
-                        display != null -> display(value)
-                        else -> value
-                    },
-                    style = if (value.isEmpty()) TvType.Small else TvType.BodyStrong,
-                    color = if (value.isEmpty()) ink3 else androidx.compose.material3.LocalContentColor.current,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(Modifier.width(10.dp))
-                Text("Edit", style = TvType.Caption, color = ink3)
-            }
-        }
-    }
-}
