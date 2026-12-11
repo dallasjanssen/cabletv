@@ -14,7 +14,7 @@ android {
         targetSdk = 34
         // CI passes -PversionCode=<run number> so every release is newer than the last.
         versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
-        versionName = "1.0"
+        versionName = "build $versionCode"
 
         // Lounge contract: signature check, log only in this release (see docs/lounge-contract.md).
         val loungeCertSha256 = (System.getenv("LOUNGE_CERT_SHA256") ?: project.findProperty("LOUNGE_CERT_SHA256") as? String).orEmpty().trim()
@@ -58,7 +58,9 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             // Only attach the signing config when a keystore was supplied.
             if (signingConfigs.getByName("release").storeFile != null) {
                 signingConfig = signingConfigs.getByName("release")
@@ -91,6 +93,8 @@ dependencies {
     implementation("io.coil-kt:coil-compose:2.7.0")
     // Draws the sign-in QR code on the TV.
     implementation("com.google.zxing:core:3.5.3")
+    // Lets a sideloaded install compile its Baseline Profile (added in a later change).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

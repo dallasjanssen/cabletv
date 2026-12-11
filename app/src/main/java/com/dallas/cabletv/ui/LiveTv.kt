@@ -129,6 +129,8 @@ class LivePlayer(private val context: Context) {
     private val fallbackFor = HashMap<String, String>()
 
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() = DebugLog.firstFrameRendered()
+
         override fun onPlayerError(error: PlaybackException) {
             DebugLog.log("live", "Player error ${error.errorCodeName}", error)
             // One switch from HLS to MPEG-TS when the panel refuses the stream before it plays.
@@ -287,6 +289,7 @@ class LivePlayer(private val context: Context) {
 
     private fun load(target: String) {
         DebugLog.log("live", "Loading a stream from ${DebugLog.hostOf(target)}")
+        DebugLog.tuneRequested()
         handler.removeCallbacksAndMessages(null)
         url = target
         failed = false
