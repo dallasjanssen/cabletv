@@ -1075,7 +1075,8 @@ fun CategoryPanel(
     selected: String,
     countOf: (String) -> Int,
     onPick: (String) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    onHighlight: (String) -> Unit = {}
 ) {
     val start = remember { FocusRequester() }
     val listState = rememberLazyListState()
@@ -1105,7 +1106,8 @@ fun CategoryPanel(
                         onClick = { onPick(g) },
                         modifier = (if (i == at) Modifier.focusRequester(start) else Modifier).fillMaxWidth().height(42.dp),
                         shape = RoundedCornerShape(9.dp),
-                        contentAlignment = Alignment.CenterStart
+                        contentAlignment = Alignment.CenterStart,
+                        onFocus = { focused -> if (focused) onHighlight(g) }
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(cleanDisplayName(g), style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))

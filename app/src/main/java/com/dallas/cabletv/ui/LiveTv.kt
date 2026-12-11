@@ -744,7 +744,8 @@ fun LiveTvScreen(
     LaunchedEffect(panel, lastKey) {
         val wait = when (panel) {
             LivePanel.Options -> 10_000L
-            LivePanel.Channels -> 20_000L
+            // Long enough to read through a category without the list vanishing.
+            LivePanel.Channels -> 60_000L
             else -> return@LaunchedEffect
         }
         delay(wait)
@@ -1469,7 +1470,8 @@ private fun OptionsBar(
 /**
  * The channel list over the left of the picture. The highlighted channel plays as a preview through
  * [onHighlight]. OK keeps it, and Back returns to the channel that was playing. The category at the top
- * is shared with the guide. Left, or OK on the category, opens the list of categories beside it.
+ * is shared with the guide. Left, or OK on the category, opens the list of categories beside it. The
+ * channels follow the highlighted category. OK or Right moves into them, and Back puts the old category back.
  */
 @Composable
 private fun ChannelListPanel(
@@ -1485,6 +1487,12 @@ private fun ChannelListPanel(
     onClose: () -> Unit
 ) {
     var picking by remember { mutableStateOf(false) }
+    // The category showing when the list of categories opened, for Back to return to.
+    var groupBefore by remember { mutableStateOf(group) }
+    fun openCategories() {
+        groupBefore = group
+        picking = true
+    }
     val groups = remember(channels) { groupsOf(channels) }
     val indexById = remember(channels) { channels.withIndex().associate { it.value.id to it.index } }
     val shown: List<Int> = remember(group, channels, favorites, recents) {
@@ -1495,11 +1503,18 @@ private fun ChannelListPanel(
     val categoryButton = remember { FocusRequester() }
     val startPos = shown.indexOf(currentIndex).coerceAtLeast(0)
 
-    BackHandler(enabled = picking) { picking = false }
+    BackHandler(enabled = picking) {
+        onGroupChange(groupBefore)
+        picking = false
+    }
 
     // Focus lands on the channel playing, or the first in the category, whenever the list is shown.
     LaunchedEffect(group, picking) {
-        if (picking) return@LaunchedEffect
+        if (picking) {
+            // Browsing categories: show the highlighted one from where focus will land, without taking focus.
+            if (shown.isNotEmpty()) listState.scrollToItem((startPos - 3).coerceAtLeast(0))
+            return@LaunchedEffect
+        }
         if (shown.isEmpty()) {
             withFrameNanos { }
             runCatching { categoryButton.requestFocus() }
@@ -1526,7 +1541,8 @@ private fun ChannelListPanel(
                         onGroupChange(g)
                         picking = false
                     },
-                    onClose = { picking = false }
+                    onClose = { picking = false },
+                    onHighlight = onGroupChange
                 )
             }
             if (!picking || !narrow) {
@@ -1537,14 +1553,14 @@ private fun ChannelListPanel(
                         .onPreviewKeyEvent { ev ->
                             if (ev.type != KeyEventType.KeyDown || picking) return@onPreviewKeyEvent false
                             when (ev.nativeKeyEvent.keyCode) {
-                                KeyEvent.KEYCODE_DPAD_LEFT -> { picking = true; true }
+                                KeyEvent.KEYCODE_DPAD_LEFT -> { openCategories(); true }
                                 KeyEvent.KEYCODE_DPAD_RIGHT -> { onClose(); true }
                                 else -> false
                             }
                         }
                 ) {
                     Focusable(
-                        onClick = { picking = true },
+                        onClick = { openCategories() },
                         modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 10.dp).fillMaxWidth().height(32.dp).focusRequester(categoryButton),
                         shape = RoundedCornerShape(8.dp),
                         color = Tv.Surface2,
