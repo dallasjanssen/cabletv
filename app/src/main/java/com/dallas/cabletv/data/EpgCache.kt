@@ -66,10 +66,10 @@ object EpgCache {
             size > SCHEDULE_MEMO_LIMIT
     }
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(180, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(180, TimeUnit.SECONDS)
+    }
 
     /** Opens the guide database. Call once at startup, before the guide is read. */
     fun open(context: Context) {

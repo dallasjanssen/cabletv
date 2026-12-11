@@ -201,9 +201,9 @@ fun channelFilters(channels: List<LiveChannel>): Pair<List<ChannelFilter>, List<
     return prefixes to categories
 }
 
-private val playlistHttp = OkHttpClient.Builder()
-    .readTimeout(60, TimeUnit.SECONDS)
-    .build()
+private val playlistHttp = Http.client {
+    readTimeout(60, TimeUnit.SECONDS)
+}
 
 fun fetchText(url: String): String {
     val req = Request.Builder().url(url).header("User-Agent", PLAYER_USER_AGENT).build()

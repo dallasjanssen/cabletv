@@ -63,10 +63,10 @@ class BackupStore(
     }
 
     private fun downloadBackup(url: String): String {
-        val http = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        val http = Http.client {
+            connectTimeout(15, TimeUnit.SECONDS)
+            readTimeout(30, TimeUnit.SECONDS)
+        }
         val request = try {
             Request.Builder().url(url).header("User-Agent", "CableTV/1.0").build()
         } catch (e: IllegalArgumentException) {

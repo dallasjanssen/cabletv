@@ -45,10 +45,10 @@ class XtreamClient(server: String, user: String, pass: String) {
     private val user = user.trim()
     private val pass = pass.trim()
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(30, TimeUnit.SECONDS)
+    }
 
     private val probeHttp = http.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)

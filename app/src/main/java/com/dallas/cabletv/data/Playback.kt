@@ -61,17 +61,11 @@ private fun rewindBufferMs(): Int {
 }
 
 /**
- * One OkHttp client for every player, so tiles and the main picture share connections.
- * The other clients in the app are private to their own files, so this one is built fresh.
+ * The shared app client (10 s connect, 15 s read, redirects followed, connection retries on), so tiles,
+ * the main picture and every other request share one connection pool.
  */
 private val playerHttp: OkHttpClient by lazy {
-    OkHttpClient.Builder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .followSslRedirects(true)
-        .retryOnConnectionFailure(true)
-        .build()
+    Http.base
 }
 
 /**
