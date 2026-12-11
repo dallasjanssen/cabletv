@@ -2,6 +2,9 @@ package com.dallas.cabletv.data
 
 import android.content.Context
 import com.dallas.cabletv.BuildConfig
+import android.os.Process
+import android.os.SystemClock
+import android.util.Log
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +70,42 @@ object DebugLog {
     fun clear() {
         val ctx = app ?: return
         synchronized(lock) { runCatching { File(ctx.filesDir, FILE).delete() } }
+    }
+
+    // ---- Timing: time to picture. Always cheap: two clock reads and one logcat line per zap.
+    private const val TIMING_TAG = "CableTvTiming"
+    @Volatile private var tuneAt = 0L
+    @Volatile private var startupReported = false
+
+    /** Set by MainActivity so the first live frame can call reportFullyDrawn(). Runs once. */
+    @Volatile var onFirstFrameOnce: (() -> Unit)? = null
+
+    /** Call when a channel is requested. The next rendered frame closes the measurement. */
+    fun tuneRequested() {
+        tuneAt = SystemClock.elapsedRealtime()
+    }
+
+    /** Call from Player.Listener.onRenderedFirstFrame on the live player (main thread). */
+    fun firstFrameRendered() {
+        val now = SystemClock.elapsedRealtime()
+        if (!startupReported) {
+            startupReported = true
+            report("startup to first frame ${now - Process.getStartElapsedRealtime()} ms")
+            onFirstFrameOnce?.let { hook ->
+                onFirstFrameOnce = null
+                runCatching { hook() }
+            }
+        }
+        val start = tuneAt
+        if (start != 0L) {
+            tuneAt = 0L
+            report("zap to first frame ${now - start} ms")
+        }
+    }
+
+    private fun report(text: String) {
+        Log.i(TIMING_TAG, text)
+        log("timing", text)
     }
 
     /** The host of a stream address, for a line that must not show the path or logins. */
