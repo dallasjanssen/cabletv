@@ -47,4 +47,22 @@ class ContinueShareTest {
         val row = ContinueShare.rows(listOf(item("m3", "Up", "Movie", 0.1f, 90))).single()
         assertEquals(false, row.toString().contains("secret"))
     }
+
+    @Test
+    fun snapshotRoundTripsRows() {
+        val rows = listOf(
+            ContinueRow("e1", "Severance", "S1  ·  E1  ·  Pilot", 0.25f, 30, "backdrop"),
+            ContinueRow("m2", "Alien", "", 0f, null, "poster"),
+        )
+        assertEquals(rows, ContinueShare.fromJson(ContinueShare.toJson(rows)))
+    }
+
+    @Test
+    fun snapshotDropsBadIdsAndGarbage() {
+        val text = """[{"id":"../x","title":"t"},{"id":"ok-1","title":"t","imageKind":"weird"}]"""
+        val rows = ContinueShare.fromJson(text)
+        assertEquals(listOf("ok-1"), rows.map { it.id })
+        assertEquals("poster", rows.single().imageKind)
+        assertEquals(emptyList<ContinueRow>(), ContinueShare.fromJson("nope"))
+    }
 }

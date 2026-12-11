@@ -15,6 +15,12 @@ android {
         // CI passes -PversionCode=<run number> so every release is newer than the last.
         versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
         versionName = "1.0"
+
+        // Lounge contract: signature check, log only in this release (see docs/lounge-contract.md).
+        val loungeCertSha256 = (System.getenv("LOUNGE_CERT_SHA256") ?: project.findProperty("LOUNGE_CERT_SHA256") as? String).orEmpty().trim()
+        val loungeCertEnforce = (System.getenv("LOUNGE_CERT_ENFORCE") ?: project.findProperty("LOUNGE_CERT_ENFORCE") as? String) == "true"
+        buildConfigField("String", "LOUNGE_CERT_SHA256", "\"$loungeCertSha256\"")
+        buildConfigField("boolean", "LOUNGE_CERT_ENFORCE", loungeCertEnforce.toString())
     }
 
     // Release signing reads its values from environment variables (or Gradle properties with the

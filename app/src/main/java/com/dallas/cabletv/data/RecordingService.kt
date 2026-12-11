@@ -50,7 +50,7 @@ class RecordingService : Service() {
     }
 
     override fun onDestroy() {
-        if (!running.get()) busy.set(false)
+        if (!running.get()) { busy.set(false); StateShare.setRecording(applicationContext, false) }
         super.onDestroy()
     }
 
@@ -67,7 +67,7 @@ class RecordingService : Service() {
         } catch (e: Exception) {
             if (won) {
                 running.set(false)
-                busy.set(false)
+                busy.set(false); StateShare.setRecording(applicationContext, false)
                 stopSelf()
             }
             return
@@ -75,7 +75,7 @@ class RecordingService : Service() {
         if (!won) return
         if (url == null || id == null) {
             running.set(false)
-            busy.set(false)
+            busy.set(false); StateShare.setRecording(applicationContext, false)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return
@@ -113,7 +113,7 @@ class RecordingService : Service() {
                 runCatching { if (lock?.isHeld == true) lock.release() }
                 currentTitle = null
                 running.set(false)
-                busy.set(false)
+                busy.set(false); StateShare.setRecording(applicationContext, false)
                 runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
                 runCatching { stopSelf() }
             }
@@ -233,7 +233,7 @@ class RecordingService : Service() {
 
     private fun stopRecording() {
         if (!running.get()) {
-            busy.set(false)
+            busy.set(false); StateShare.setRecording(applicationContext, false)
             stopSelf()
             return
         }
@@ -308,6 +308,7 @@ class RecordingService : Service() {
             return try {
                 androidx.core.content.ContextCompat.startForegroundService(context, intent)
                 currentTitle = title
+                StateShare.setRecording(context, true)
                 true
             } catch (e: IllegalStateException) {
                 busy.set(false)

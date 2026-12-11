@@ -60,6 +60,7 @@ import com.dallas.cabletv.data.ChannelSource
 import com.dallas.cabletv.data.channelCacheKey
 import com.dallas.cabletv.data.CrashLog
 import com.dallas.cabletv.data.EpgCache
+import com.dallas.cabletv.data.HA_IDLE
 import com.dallas.cabletv.data.HA_PAUSED
 import com.dallas.cabletv.data.HA_PLAYING
 import com.dallas.cabletv.data.HomeAssistantReporter
@@ -82,6 +83,7 @@ import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.Profile
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.ProfileStore
+import com.dallas.cabletv.data.StateShare
 import com.dallas.cabletv.data.RecordingService
 import com.dallas.cabletv.data.RecordingStore
 import com.dallas.cabletv.data.Reminder
@@ -717,6 +719,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             delay(NOW_PLAYING_REFRESH_MS)
         }
     }
+    // The Lounge /meta busy flag follows what Home Assistant is told is playing, and the profile name.
+    LaunchedEffect(Unit) { HomeAssistantReporter.nowPlaying.collect { StateShare.setPlaying(context, it.state != HA_IDLE) } }
+    LaunchedEffect(profileId, profiles) { StateShare.refresh(context) }
     LaunchedEffect(settings.homeAssistantWebhook) {
         HomeAssistantReporter.configure(settings.homeAssistantWebhook, tvDeviceName(context))
     }
@@ -852,6 +857,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (settings.jellyfinServer.isBlank() || jellyfinToken.isBlank() || jellyfinUserId.isBlank()) {
             jellyfinShelves = Triple(emptyList(), emptyList(), emptyList())
             jellyfinBrowse = emptyList<VodItem>() to emptyList()
+            runCatching { ContinueShare.invalidate(context) } // Signed out: drop Jellyfin from the Lounge snapshot.
             return@LaunchedEffect
         }
         val jf = JellyfinClient(settings.jellyfinServer, jellyfinToken, jellyfinUserId)

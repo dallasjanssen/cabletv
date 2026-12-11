@@ -4,7 +4,11 @@ import android.content.Context
 import android.net.Uri
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.TimeUnit
 
 /** The active profile's Jellyfin login as a client, or null when it isn't signed in. */
@@ -30,33 +34,53 @@ data class ContinueRow(
 /**
  * Pick-up list for the Lounge home screen, served by [FavoritesProvider]: Continue Watching and Next Up
  * from Jellyfin and from the IPTV provider, merged most recent first.
+ *
+ * The provider never builds this list. Cable TV writes it to `shared_continue.json` when its shelves load
+ * ([invalidate]), fetching the pictures at the same time, and the provider only reads the file.
  * Image addresses carry the Jellyfin login, so Lounge never gets them: it asks for
- * content://…/image/<kind>/<id> and Cable TV fetches and caches the picture itself.
+ * content://.../image/<kind>/<id> and the provider serves the file that was fetched at write time.
  */
 object ContinueShare {
-    private const val TTL_MS = 60_000L
+    private const val FILE = "shared_continue.json"
+    private const val IMAGE_DIR = "lounge_images"
+    private const val IMAGE_TTL_MS = 24 * 3_600_000L
     private val ID = Regex("[A-Za-z0-9-]{1,64}")
+    private val KINDS = setOf("backdrop", "poster")
     private val http = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 
-    private var cached: List<VodItem> = emptyList()
-    private var cachedAt = 0L
+    private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "continue-share").apply { isDaemon = true } }
+    private val queued = AtomicBoolean(false)
 
     fun uri(context: Context): Uri = Uri.parse("content://${context.packageName}.favorites/continue")
 
     fun imageUri(context: Context, kind: String, id: String): Uri =
         Uri.parse("content://${context.packageName}.favorites/image/$kind/$id")
 
-    /** The pick-up list, at most a minute old. Sources that are not set up or cannot be reached are left out. */
-    @Synchronized
-    fun items(context: Context): List<VodItem> {
-        val now = System.currentTimeMillis()
-        if (now - cachedAt < TTL_MS) return cached
-        cached = runCatching { buildPickUp(context) }.getOrDefault(emptyList())
-        cachedAt = now
-        return cached
+    /**
+     * Rebuilds the snapshot in the background after Cable TV reloads its shelves, then tells Lounge if it changed.
+     * Calls that arrive while one is already waiting to run are folded into it. Safe to call from any thread.
+     */
+    fun invalidate(context: Context) {
+        val app = context.applicationContext
+        if (!queued.compareAndSet(false, true)) return
+        io.execute {
+            queued.set(false)
+            runCatching { refresh(app) }
+        }
+    }
+
+    /** Builds the list (this may use the network, so never from the provider), saves it and fetches its pictures. */
+    private fun refresh(context: Context) {
+        // A failure keeps the previous snapshot, so a bad moment never blanks Lounge.
+        val items = runCatching { buildPickUp(context) }.getOrNull() ?: return
+        val rows = rows(items).zip(items).map { (row, item) ->
+            row.copy(imageKind = fetchImage(context, row.imageKind, item) ?: row.imageKind)
+        }
+        pruneImages(context, rows)
+        save(context, rows)
     }
 
     private fun buildPickUp(context: Context): List<VodItem> {
@@ -71,12 +95,6 @@ object ContinueShare {
         val jellyfinNext = runCatching { jellyfin?.nextUp(12, days) }.getOrNull().orEmpty()
             .map { PickUpEntry(it, seriesTime(progress, it)) }
         return mergePickUp(resume, jellyfinNext + ProviderNextUp.next(context, progress))
-    }
-
-    /** Drops the cached list and tells Lounge, after Cable TV reloads its own shelves. */
-    fun invalidate(context: Context) {
-        synchronized(this) { cachedAt = 0L }
-        context.contentResolver.notifyChange(uri(context), null)
     }
 
     fun rows(items: List<VodItem>): List<ContinueRow> = items.map { item ->
@@ -100,26 +118,100 @@ object ContinueShare {
         )
     }
 
+    fun toJson(rows: List<ContinueRow>): String = JSONArray().apply {
+        rows.forEach { r ->
+            put(JSONObject().apply {
+                put("id", r.id)
+                put("title", r.title)
+                put("subtitle", r.subtitle)
+                put("progress", r.progress.toDouble())
+                r.minutesLeft?.let { put("minutesLeft", it) }
+                put("imageKind", r.imageKind)
+            })
+        }
+    }.toString()
+
+    fun fromJson(text: String?): List<ContinueRow> {
+        if (text.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val array = JSONArray(text)
+            (0 until array.length()).mapNotNull { i ->
+                val o = array.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { ID.matches(it) } ?: return@mapNotNull null
+                ContinueRow(
+                    id = id,
+                    title = o.optString("title"),
+                    subtitle = o.optString("subtitle"),
+                    progress = o.optDouble("progress", 0.0).toFloat().coerceIn(0f, 1f),
+                    minutesLeft = if (o.has("minutesLeft")) o.optInt("minutesLeft") else null,
+                    imageKind = o.optString("imageKind").takeIf { it in KINDS } ?: "poster",
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** What the provider serves. Reads the snapshot file only. */
+    fun load(context: Context): List<ContinueRow> =
+        fromJson(runCatching { File(context.filesDir, FILE).readText() }.getOrNull())
+
+    /** Saves [rows] and tells Lounge, unless nothing changed. Call off the main thread. */
+    private fun save(context: Context, rows: List<ContinueRow>) {
+        val file = File(context.filesDir, FILE)
+        val text = toJson(rows)
+        if (file.exists() && runCatching { file.readText() }.getOrNull() == text) return
+        val temp = File(context.filesDir, "$FILE.tmp")
+        temp.writeText(text)
+        if (!temp.renameTo(file)) {
+            file.writeText(text)
+            temp.delete()
+        }
+        context.contentResolver.notifyChange(uri(context), null)
+    }
+
+    private fun imageDir(context: Context) = File(context.cacheDir, IMAGE_DIR)
+
     /**
-     * The picture for a title in the current list, fetched with Cable TV's login and kept for a day.
-     * Only titles in the list are served, so this can't be used to fetch anything else.
+     * Fetches the picture for [item] with Cable TV's login, kept for a day. Returns the kind that is now on disk
+     * (the backdrop falls back to the poster), or null when nothing could be fetched.
+     */
+    private fun fetchImage(context: Context, kind: String, item: VodItem): String? {
+        val candidates = buildList {
+            if (kind == "backdrop" && item.backdropUrl != null) add("backdrop" to item.backdropUrl)
+            add("poster" to item.posterUrl)
+        }
+        val dir = imageDir(context).apply { mkdirs() }
+        for ((k, url) in candidates) {
+            val file = File(dir, "${k}_${item.id}.jpg")
+            if (file.exists() && System.currentTimeMillis() - file.lastModified() < IMAGE_TTL_MS) return k
+            val ok = runCatching {
+                http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                    if (!resp.isSuccessful) return@use false
+                    val bytes = resp.body?.bytes() ?: return@use false
+                    val temp = File(dir, "${file.name}.tmp")
+                    temp.writeBytes(bytes)
+                    if (!temp.renameTo(file)) { file.writeBytes(bytes); temp.delete() }
+                    true
+                }
+            }.getOrDefault(false)
+            if (ok) return k
+            if (file.exists()) return k
+        }
+        return null
+    }
+
+    /** Removes pictures of titles that left the list. */
+    private fun pruneImages(context: Context, rows: List<ContinueRow>) {
+        val keep = rows.flatMap { listOf("backdrop_${it.id}.jpg", "poster_${it.id}.jpg") }.toSet()
+        imageDir(context).listFiles()?.forEach { if (it.name !in keep) it.delete() }
+    }
+
+    /**
+     * The picture for a title in the snapshot, already fetched. Only snapshot ids are served and nothing is
+     * fetched here, so this can't be used to reach anything else.
      */
     fun imageFile(context: Context, kind: String, id: String): File? {
-        if (!ID.matches(id) || kind !in setOf("backdrop", "poster")) return null
-        val item = items(context).firstOrNull { it.id == id } ?: return null
-        val url = (if (kind == "backdrop") item.backdropUrl else null) ?: item.posterUrl
-        val dir = File(context.cacheDir, "lounge_images").apply { mkdirs() }
-        val file = File(dir, "${kind}_$id.jpg")
-        if (file.exists() && System.currentTimeMillis() - file.lastModified() < 24 * 3_600_000L) return file
-        return runCatching {
-            http.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-                if (!resp.isSuccessful) return null
-                val bytes = resp.body?.bytes() ?: return null
-                val temp = File(dir, "${file.name}.tmp")
-                temp.writeBytes(bytes)
-                if (!temp.renameTo(file)) { file.writeBytes(bytes); temp.delete() }
-                file
-            }
-        }.getOrNull()
+        if (!ID.matches(id) || kind !in KINDS) return null
+        if (load(context).none { it.id == id }) return null
+        return File(imageDir(context), "${kind}_$id.jpg").takeIf { it.isFile }
     }
 }

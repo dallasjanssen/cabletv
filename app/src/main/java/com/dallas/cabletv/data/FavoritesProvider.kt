@@ -4,8 +4,11 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.ParcelFileDescriptor
+import com.dallas.cabletv.BuildConfig
 import java.io.FileNotFoundException
 
 /**
@@ -17,7 +20,9 @@ import java.io.FileNotFoundException
  *                                                            with what's on now and next
  *   content://com.dallas.cabletv.favorites/continue          Jellyfin's Continue Watching
  *   content://com.dallas.cabletv.favorites/image/<kind>/<id> a Continue Watching picture
+ *   content://com.dallas.cabletv.favorites/meta              contract version, build, features, busy, profile
  *
+ * query and openFile read files and BuildConfig only: no network and no settings store. See docs/lounge-contract.md.
  * Rows never carry a stream address or a login. Pictures are fetched by Cable TV, because their
  * addresses include the Jellyfin login.
  */
@@ -31,6 +36,32 @@ class FavoritesProvider : ContentProvider() {
         if (caller != context.packageName && caller !in ALLOWED_CALLERS) {
             throw SecurityException("Only the Lounge home screen may read this")
         }
+        if (caller != null && caller != context.packageName) runCatching { checkCertificate(context, caller) }
+    }
+
+    /**
+     * Log only in this release: records the caller's signing certificate so the owner can read it from the debug
+     * log, and warns when it differs from LOUNGE_CERT_SHA256. It never blocks the caller.
+     */
+    private fun checkCertificate(context: android.content.Context, caller: String) {
+        if (Build.VERSION.SDK_INT < 28 || certLogged) return
+        val actual = callerCertificates(context, caller)
+        val expected = BuildConfig.LOUNGE_CERT_SHA256
+        if (expected.isBlank()) {
+            certLogged = true
+            DebugLog.log("provider", "Lounge certificate sha256 = ${actual.joinToString(",")}")
+        } else if (!certMatches(expected, actual)) {
+            certLogged = true
+            DebugLog.log("provider", "Warning: caller $caller certificate ${actual.joinToString(",")} does not match the expected one (allowed, log only).")
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun callerCertificates(context: android.content.Context, caller: String): List<String> {
+        val info = context.packageManager.getPackageInfo(caller, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signing = info.signingInfo ?: return emptyList()
+        val signers = if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
+        return signers.orEmpty().map { sha256Hex(it.toByteArray()) }
     }
 
     override fun query(
@@ -46,6 +77,7 @@ class FavoritesProvider : ContentProvider() {
             "channels" -> channels(context)
             "last" -> lastWatched(context)
             "continue" -> continueWatching(context)
+            "meta" -> meta(context)
             else -> null
         }
     }
@@ -77,9 +109,23 @@ class FavoritesProvider : ContentProvider() {
         )
     }
 
+    /** One row from the state file and [BuildConfig]. Never starts work. */
+    private fun meta(context: android.content.Context): Cursor {
+        val state = StateShare.load(context)
+        val cursor = MatrixCursor(Contract.META_COLUMNS)
+        cursor.addRow(
+            arrayOf<Any?>(
+                Contract.VERSION, BuildConfig.VERSION_CODE, FEATURES,
+                if (state.busy) 1 else 0, state.updatedAt, state.profile,
+            )
+        )
+        cursor.setNotificationUri(context.contentResolver, StateShare.uri(context))
+        return cursor
+    }
+
     private fun continueWatching(context: android.content.Context): Cursor {
         val cursor = MatrixCursor(CONTINUE_COLUMNS)
-        for (row in ContinueShare.rows(ContinueShare.items(context))) {
+        for (row in ContinueShare.load(context)) {
             cursor.addRow(
                 arrayOf<Any?>(
                     row.id, row.title, row.subtitle, row.progress, row.minutesLeft,
@@ -106,6 +152,7 @@ class FavoritesProvider : ContentProvider() {
         "last" -> "vnd.android.cursor.item/vnd.com.dallas.cabletv.favorite"
         "continue" -> "vnd.android.cursor.dir/vnd.com.dallas.cabletv.continue"
         "image" -> "image/jpeg"
+        "meta" -> "vnd.android.cursor.item/vnd.com.dallas.cabletv.meta"
         else -> null
     }
 
@@ -118,12 +165,21 @@ class FavoritesProvider : ContentProvider() {
         throw UnsupportedOperationException("Read only")
 
     companion object {
+        /** Hex SHA-256 of [bytes], lowercase. */
+        fun sha256Hex(bytes: ByteArray): String =
+            java.security.MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+        /** True when [expected] (hex, any case, optional colons) is one of the caller's certificate hashes. */
+        fun certMatches(expected: String, actual: List<String>): Boolean {
+            val want = expected.replace(":", "").trim().lowercase()
+            return actual.any { it.lowercase() == want }
+        }
+
         val ALLOWED_CALLERS = setOf("com.dallas.lounge")
-        val COLUMNS = arrayOf(
-            "id", "number", "name", "logo",
-            "now_title", "now_start", "now_end",
-            "next_title", "next_start",
-        )
-        val CONTINUE_COLUMNS = arrayOf("id", "title", "subtitle", "progress", "minutes_left", "image")
+        val COLUMNS = Contract.CHANNEL_COLUMNS
+        val CONTINUE_COLUMNS = Contract.CONTINUE_COLUMNS
+        const val FEATURES = "channels,last,continue,image,busy"
+
+        @Volatile private var certLogged = false
     }
 }
