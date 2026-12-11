@@ -34,10 +34,10 @@ class RecordingService : Service() {
     private var outputDir: File? = null
     /** Identity for this recording's requests. Blank in options keeps the usual player agent. */
     private var streamAgent: String = PLAYER_USER_AGENT
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(30, TimeUnit.SECONDS)
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 

@@ -77,7 +77,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
+import com.dallas.cabletv.data.Http
 import okhttp3.Request
 import java.time.Instant
 import java.time.ZoneId
@@ -125,11 +125,11 @@ internal fun backupHttpUrl(url: String): String? = when {
 }
 
 internal fun downloadBackup(url: String): String {
-    val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(60, TimeUnit.SECONDS)
-        .build()
+    val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(30, TimeUnit.SECONDS)
+        callTimeout(60, TimeUnit.SECONDS)
+    }
     val request = Request.Builder().url(url).header("User-Agent", "CableTV").build()
     http.newCall(request).execute().use { response ->
         if (!response.isSuccessful) error("The link answered with error ${response.code}.")

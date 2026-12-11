@@ -26,10 +26,14 @@ class JellyfinClient(server: String, private val token: String, private val user
     private val http = newHttp()
 
     companion object {
-        private fun newHttp(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .build()
+        private val sharedHttp: OkHttpClient by lazy {
+            Http.client {
+                connectTimeout(15, TimeUnit.SECONDS)
+                readTimeout(30, TimeUnit.SECONDS)
+            }
+        }
+
+        private fun newHttp(): OkHttpClient = sharedHttp
 
         private const val EXPIRED = "Jellyfin sign-in has expired. Sign in again in Settings."
 

@@ -22,10 +22,10 @@ object AppUpdater {
 
     data class Release(val versionCode: Int, val apkUrl: String)
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(120, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(120, TimeUnit.SECONDS)
+    }
 
     /**
      * Returns the newest release if it is newer than [currentCode], otherwise null. A positive

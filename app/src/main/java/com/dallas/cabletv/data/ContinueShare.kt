@@ -46,10 +46,10 @@ object ContinueShare {
     private const val IMAGE_TTL_MS = 24 * 3_600_000L
     private val ID = Regex("[A-Za-z0-9-]{1,64}")
     private val KINDS = setOf("backdrop", "poster")
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(8, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(8, TimeUnit.SECONDS)
+        readTimeout(15, TimeUnit.SECONDS)
+    }
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "continue-share").apply { isDaemon = true } }
     private val queued = AtomicBoolean(false)

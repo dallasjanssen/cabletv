@@ -190,10 +190,10 @@ object HomeAssistantReporter {
     private var favoritesRefreshedAt = 0L
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(5, TimeUnit.SECONDS)
-        .readTimeout(10, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(5, TimeUnit.SECONDS)
+        readTimeout(10, TimeUnit.SECONDS)
+    }
     private val handler = Handler(Looper.getMainLooper())
 
     /** One kind of message, with its own wait and its own memory of what was last sent. */

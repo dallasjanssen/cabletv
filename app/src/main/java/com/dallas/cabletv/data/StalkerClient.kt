@@ -14,10 +14,10 @@ import java.util.concurrent.TimeUnit
 class StalkerClient(portal: String, mac: String) {
     private val apiUrl = stalkerApiUrl(portal)
     private val macAddress = normalizeStalkerMac(mac)
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(40, TimeUnit.SECONDS)
-        .build()
+    private val http = Http.client {
+        connectTimeout(15, TimeUnit.SECONDS)
+        readTimeout(40, TimeUnit.SECONDS)
+    }
 
     // One handshake at a time. Callers that wait on the lock reuse the token it produced.
     private val lock = Any()

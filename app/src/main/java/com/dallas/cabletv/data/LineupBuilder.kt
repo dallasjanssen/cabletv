@@ -10,9 +10,9 @@ import java.util.concurrent.TimeUnit
 
 private const val OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-private val lineupHttp = OkHttpClient.Builder()
-    .readTimeout(120, TimeUnit.SECONDS)
-    .build()
+private val lineupHttp = Http.client {
+    readTimeout(120, TimeUnit.SECONDS)
+}
 
 /**
  * One chat request to OpenRouter with the key and model saved in the lineup. Returns the answer text.
