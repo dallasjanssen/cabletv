@@ -33,7 +33,7 @@ jobs:
           if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
           echo "Using $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;36.0.0" "platform-tools"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Set up Gradle
@@ -166,7 +166,7 @@ jobs:
           SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)"
           if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          "$SDKMANAGER" "platforms;android-35" "build-tools;36.0.0" "platform-tools"
           echo "sdk.dir=$ANDROID_HOME" > local.properties
 
       - name: Set up Gradle
