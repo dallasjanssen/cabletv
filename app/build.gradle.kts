@@ -94,4 +94,24 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+
+    // ---- W4 test infrastructure: Robolectric plus Compose UI tests on the JVM. Additive block. ----
+    // Robolectric 4.14.1 supports SDK levels up to 35 and runs on JDK 17 and 21.
+    testImplementation("org.robolectric:robolectric:4.14.1")
+    testImplementation(platform("androidx.compose:compose-bom:2024.09.02"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test:core:1.6.1")
+    testImplementation("androidx.test.ext:junit:1.2.1")
+    // Supplies the manifest entry for the empty test activity that createComposeRule launches.
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    // ---- end W4 test infrastructure ----
 }
+
+// ---- W4 test infrastructure ----
+android.testOptions {
+    unitTests {
+        // Robolectric needs the merged resources and manifest.
+        isIncludeAndroidResources = true
+    }
+}
+// ---- end W4 test infrastructure ----

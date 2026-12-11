@@ -140,3 +140,102 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Build ${GITHUB_RUN_NUMBER}" \
             --notes "Automatic build from commit ${GITHUB_SHA}."
+
+  emulator-smoke:
+    # First version of an emulator launch test. It builds its own release APK (unsigned, since this job has no
+    # secrets), signs it with a throwaway key, installs it on an API 34 emulator, starts MainActivity and checks
+    # the app stays alive for 20 seconds with no fatal exception in logcat.
+    # continue-on-error: true so a failure here never turns the run red and never touches the release job, which
+    # does not depend on this job. Remove that line once the owner trusts the test.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    continue-on-error: true
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Install Android SDK components
+        run: |
+          SDKMANAGER="$(ls -d "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -n 1)"
+          if [ -z "$SDKMANAGER" ]; then SDKMANAGER="$(command -v sdkmanager)"; fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        # No signing secrets here, so this produces app-release-unsigned.apk.
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleRelease -PversionCode=${{ github.run_number }}
+
+      - name: Sign with a throwaway debug keystore
+        run: |
+          BT="$ANDROID_HOME/build-tools/34.0.0"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/smoke.jks" -storepass smoketest -keypass smoketest \
+            -alias smoke -keyalg RSA -keysize 2048 -validity 2 -dname "CN=smoke"
+          APK_IN="$(ls app/build/outputs/apk/release/*.apk | head -n 1)"
+          echo "Signing $APK_IN"
+          "$BT/zipalign" -f 4 "$APK_IN" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" sign --ks "$RUNNER_TEMP/smoke.jks" --ks-pass pass:smoketest --key-pass pass:smoketest \
+            --out "$RUNNER_TEMP/smoke.apk" "$RUNNER_TEMP/aligned.apk"
+          "$BT/apksigner" verify "$RUNNER_TEMP/smoke.apk"
+
+      - name: Write the smoke script
+        # The emulator action runs a multi-line script one line at a time, so the logic lives in a file.
+        run: |
+          cat > "$RUNNER_TEMP/smoke.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -u
+          adb install -r "$RUNNER_TEMP/smoke.apk" || exit 1
+          adb logcat -c
+          adb shell am start -W -n com.dallas.cabletv/.MainActivity || exit 1
+          sleep 20
+          adb logcat -d > "$RUNNER_TEMP/logcat.txt"
+          if grep -q "AndroidRuntime: FATAL" "$RUNNER_TEMP/logcat.txt"; then
+            echo "Fatal exception found:"
+            grep -A 15 "AndroidRuntime: FATAL" "$RUNNER_TEMP/logcat.txt" | head -n 60
+            exit 1
+          fi
+          if ! adb shell pidof com.dallas.cabletv > /dev/null; then
+            echo "The app process is not running after 20 seconds."
+            exit 1
+          fi
+          echo "App stayed alive for 20 seconds with no fatal exception."
+          EOF
+          chmod +x "$RUNNER_TEMP/smoke.sh"
+
+      - name: Enable KVM
+        # Per the reactivecircus/android-emulator-runner docs, for hardware acceleration on GitHub Linux runners.
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Launch on an emulator
+        # A default x86_64 API 34 image. It is a phone-class device, so the app opens the phone companion
+        # rather than the TV UI; this checks install, start and no crash, not the TV screens.
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: default
+          arch: x86_64
+          disable-animations: true
+          script: bash ${{ runner.temp }}/smoke.sh
+
+      - name: Upload logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-smoke-logcat
+          path: ${{ runner.temp }}/logcat.txt
+          if-no-files-found: ignore
