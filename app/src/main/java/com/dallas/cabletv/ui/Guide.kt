@@ -4,6 +4,7 @@ import android.os.Trace
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -30,6 +31,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -58,6 +60,8 @@ private const val HOUR = 60 * 60_000L
 private const val ROW_PAGE = 6
 /** How long the highlight rests on a category before the grid shows it, so scrolling the list stays smooth. */
 private const val PREVIEW_DELAY_MS = 200L
+
+private val CATEGORY_PANEL_WIDTH = 320.dp
 
 /** How far the fast-forward and rewind keys move the grid. */
 private const val KEY_JUMP = 3 * HOUR
@@ -193,6 +197,8 @@ fun GuideScreen(
     val rows = remember(channels, viewGroup, favorites, recents, customGroups, options.sortByWatchTime, watchCounts) {
         rowsOf(viewGroup)
     }
+    // Each category is counted once. Counting goes through every channel, and the panel redraws on every move.
+    val groupCounts = remember(channels, favorites, recents, customGroups) { HashMap<String, Int>() }
     @Suppress("UNUSED_VARIABLE") val epgVersion = guide.version
     // Entries that end before they start turn up in real feeds. They are skipped so cells never get a negative width.
     // Null while the row's listings are read in the background. Its cells stay empty until they arrive.
@@ -453,6 +459,16 @@ fun GuideScreen(
             val slotW = gridW / slots
             slotCount[0] = slots
             val windowEnd = windowStart + slots * SLOT
+            // While the category panel is open the guide slides out from under it, so channel names stay in view.
+            // A narrow screen has no room for that: the panel covers most of it.
+            val push = animateDpAsState(
+                if (showCategories && !narrow) CATEGORY_PANEL_WIDTH - side + 12.dp else 0.dp,
+                label = "guide push"
+            )
+            // Read while drawing only, so the slide does not rebuild the rows. With the panel closed there is no
+            // layer at all, which keeps it from costing anything while scrolling.
+            val sliding by remember { derivedStateOf { push.value > 0.dp } }
+            val pushed = if (sliding) Modifier.graphicsLayer { translationX = push.value.toPx() } else Modifier
 
             // The highlighted show can disappear: listings arrive and replace "No guide information",
             // or the show ends and the grid moves on. The highlight then moves to whatever is on at
@@ -655,6 +671,7 @@ fun GuideScreen(
                 Row(
                     Modifier
                         .fillMaxWidth()
+                        .then(pushed)
                         .padding(top = 4.dp)
                         .then(if (narrow) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
                         .padding(horizontal = side)
@@ -701,7 +718,7 @@ fun GuideScreen(
                 }
 
                 // The times along the top of the grid. A time on another day says which.
-                Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 4.dp).height(22.dp)) {
+                Row(Modifier.fillMaxWidth().then(pushed).padding(horizontal = side).padding(top = 4.dp).height(22.dp)) {
                     Spacer(Modifier.width(chanW + 8.dp))
                     Box(Modifier.width(gridW).fillMaxHeight()) {
                         val rulerNow = (now - windowStart).toFloat() / SLOT
@@ -736,7 +753,7 @@ fun GuideScreen(
                 }
 
                 val rowH = guideRowDp(options.twoLineNames || options.twoLineTitles, LocalDensity.current.fontScale)
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 2.dp, bottom = 8.dp)) {
+                Box(Modifier.weight(1f).fillMaxWidth().then(pushed).padding(top = 2.dp, bottom = 8.dp)) {
                     // The line for now sits behind the cells, so it shows between rows without covering titles.
                     val nowX = (now - windowStart).toFloat() / SLOT
                     if (rows.isNotEmpty() && nowX >= 0f && nowX <= slots) {
@@ -852,7 +869,7 @@ fun GuideScreen(
                 title = "Show in the guide",
                 items = categoryItems((customGroups.keys + groups).toList(), pinnedGroups),
                 selected = group,
-                countOf = { g -> rowsFor(g, channels, favorites, recents, customGroups).size },
+                countOf = { g -> groupCounts.getOrPut(g) { rowsFor(g, channels, favorites, recents, customGroups).size } },
                 onPick = { g -> pickGroup(g) },
                 // Right keeps the highlighted category. On the one already chosen it just goes back to the grid.
                 onClose = {
@@ -1308,7 +1325,7 @@ fun CategoryPanel(
         SidePanel(
             title,
             Modifier
-                .width(minOf(320.dp, maxWidth * 0.88f))
+                .width(minOf(CATEGORY_PANEL_WIDTH, maxWidth * 0.88f))
                 .onPreviewKeyEvent { ev ->
                     if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
                         onClose()
