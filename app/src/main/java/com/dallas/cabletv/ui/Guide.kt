@@ -11,10 +11,12 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -56,6 +58,9 @@ private const val HOUR = 60 * 60_000L
 private const val ROW_PAGE = 6
 /** How long the highlight rests on a category before the grid shows it, so scrolling the list stays smooth. */
 private const val PREVIEW_DELAY_MS = 200L
+
+/** How far the fast-forward and rewind keys move the grid. */
+private const val KEY_JUMP = 3 * HOUR
 
 /** Holding Up this many auto-repeats jumps straight from the grid to the category bar, past the rows in between. */
 internal const val HOLD_UP_REPEATS = 6
@@ -136,6 +141,7 @@ private fun channelForNumber(typed: String, channels: List<LiveChannel>, rows: L
  * The top shows details of the highlighted show and a small preview of the channel playing.
  * Left from the show on now goes to the channel name, and Left again opens the category list.
  * The grid follows the highlighted category. Number keys jump to a channel.
+ * Buttons above the grid, and the fast-forward and rewind keys, jump it in time.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -243,7 +249,8 @@ fun GuideScreen(
     var gridOwnsFocus by remember { mutableStateOf(true) }
     var restoreTick by remember { mutableIntStateOf(0) }
     val categoryButton = remember { FocusRequester() }
-    val refreshButton = remember { FocusRequester() }
+    // How many half hours the grid shows, once it has measured itself.
+    val slotCount = remember { intArrayOf(4) }
     // True while focus waits on the category button because there were no rows to highlight.
     var parkedOnCategory by remember { mutableStateOf(false) }
     var hadRows by remember { mutableStateOf(rows.isNotEmpty()) }
@@ -385,6 +392,39 @@ fun GuideScreen(
         focusTick++
     }
 
+    // The latest a jump goes: the guide's last half hour is then the last one on screen.
+    fun latestJump() = lastWindow - (slotCount[0] - 1) * SLOT
+
+    // Moves the grid to [start] and highlights what is on at [time] in the same row. Real focus is left
+    // where it is, so a header button keeps it and Down then lands on that show.
+    fun showFrom(start: Long, time: Long, keepName: Boolean = false) {
+        val span = slotCount[0] * SLOT
+        windowStart = start
+        anchor = time.coerceIn(start, start + span - 1)
+        val ch = rows.getOrNull(focus.row) ?: return
+        focus = GuideFocus(focus.row, if (keepName) null else cellAt(ch, anchor, start + span))
+    }
+
+    fun jumpTo(time: Long) = showFrom(windowFor(time, TimeZone.getDefault(), earliest, latestJump()), time)
+
+    // Fast-forward and rewind work anywhere on the screen, like the number keys.
+    val timeKeys = Modifier.onPreviewKeyEvent { ev ->
+        val delta = when (ev.nativeKeyEvent.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> KEY_JUMP
+            KeyEvent.KEYCODE_MEDIA_REWIND -> -KEY_JUMP
+            else -> return@onPreviewKeyEvent false
+        }
+        // The release is taken too, so it does not go on to the player.
+        if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent true
+        val next = jumpWindow(windowStart, delta, earliest, latestJump())
+        if (next != windowStart) {
+            val time = anchorAfterJump(anchor, windowStart, next, slotCount[0] * SLOT)
+            showFrom(next, time, keepName = gridOwnsFocus && focus.start == null)
+            if (gridOwnsFocus) focusTick++
+        }
+        true
+    }
+
     // Number keys work anywhere on the screen, the category and refresh buttons included.
     val numberKeys = Modifier.onPreviewKeyEvent { ev ->
         if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
@@ -397,7 +437,7 @@ fun GuideScreen(
     TabScaffold(
         Tab.Guide,
         nav,
-        modifier = Modifier.background(Tv.Bg).then(numberKeys),
+        modifier = Modifier.background(Tv.Bg).then(numberKeys).then(timeKeys),
         backEnabled = !showCategories && menuFor == null && programMenu == null,
         onNavFocus = { if (it) gridOwnsFocus = false }
     ) { narrow ->
@@ -411,6 +451,7 @@ fun GuideScreen(
                 else -> 2
             }
             val slotW = gridW / slots
+            slotCount[0] = slots
             val windowEnd = windowStart + slots * SLOT
 
             // The highlighted show can disappear: listings arrive and replace "No guide information",
@@ -516,7 +557,7 @@ fun GuideScreen(
 
             fun handleKey(code: Int, repeatCount: Int = 0): Boolean = guideTrace("guide:key") {
                 if (holdUpJumpsToHeader(code, repeatCount)) {
-                    // A held Up skips the rows; the category bar sits above Refresh guide, one more Up reaches it.
+                    // A held Up skips the rows and stops on the category button, beside the time jumps and Refresh guide.
                     runCatching { categoryButton.requestFocus() }
                     return@guideTrace true
                 }
@@ -548,7 +589,8 @@ fun GuideScreen(
                 // Details of whatever is highlighted, with the live preview beside it.
                 val headCh = rows.getOrNull(focus.row)
                 val headProgram = headCh?.let { c -> programsOf(c)?.firstOrNull { it.start == focus.start } ?: guide.nowNext(c)?.now }
-                Row(Modifier.fillMaxWidth().height(if (narrow) 96.dp else 130.dp).padding(horizontal = side).padding(top = 6.dp)) {
+                val headH = guideHeadDp(narrow, options.twoLineTitles, LocalDensity.current.fontScale)
+                Row(Modifier.fillMaxWidth().height(headH.dp).padding(horizontal = side).padding(top = 6.dp)) {
                     Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.Center) {
                         if (headCh != null) GuideDetails(
                             headCh,
@@ -564,13 +606,13 @@ fun GuideScreen(
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Box(
                                 Modifier
-                                    .size(184.dp, 104.dp)
+                                    .size(160.dp, 90.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color.Black)
                                     .border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(10.dp))
                                     .onGloballyPositioned { onPreviewBounds(it.boundsInRoot()) }
                             )
-                            Spacer(Modifier.height(3.dp))
+                            Spacer(Modifier.height(2.dp))
                             val playing = channels.firstOrNull { it.id == currentId }
                             val watchingLabel = when {
                                 playing == null -> "Nothing playing"
@@ -583,60 +625,50 @@ fun GuideScreen(
                                 color = Tv.Ink3,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(184.dp)
+                                modifier = Modifier.width(160.dp)
                             )
                         }
                         DisposableEffect(Unit) { onDispose { onPreviewBounds(null) } }
                     }
                 }
 
-                Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 4.dp), horizontalArrangement = Arrangement.End) {
-                    PillButton(
-                        if (guideRefreshing) "Refreshing" else "Refresh guide",
-                        {
-                            // A hand refresh still downloads, even when an automatic one would wait.
-                            EpgCache.noteManualRefresh()
-                            onRefreshGuide()
-                        },
-                        modifier = Modifier
-                            .focusRequester(refreshButton)
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type == KeyEventType.KeyDown && ev.nativeKeyEvent.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                                    runCatching { categoryButton.requestFocus() }
-                                    true
-                                } else {
-                                    false
-                                }
-                            },
-                        enabled = !guideRefreshing
-                    )
+                // Down from any header button goes back to the grid. A held Up stops here instead of
+                // carrying on to the top bar.
+                val headerKeys = Modifier.onPreviewKeyEvent { ev ->
+                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                    when (ev.nativeKeyEvent.keyCode) {
+                        KeyEvent.KEYCODE_DPAD_DOWN -> if (rows.isNotEmpty()) {
+                            focusTick++
+                            true
+                        } else {
+                            false
+                        }
+                        KeyEvent.KEYCODE_DPAD_UP -> ev.nativeKeyEvent.repeatCount > 0
+                        else -> false
+                    }
                 }
+                val headerButton = headerKeys.height(30.dp)
+                val inHeader: (Boolean) -> Unit = { if (it) gridOwnsFocus = false }
 
-                // The category button and the times along the top of the grid.
-                Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 8.dp).height(30.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The category button, the time jumps and Refresh guide. A phone is too narrow for all of
+                // them, so there the row scrolls.
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .then(if (narrow) Modifier.horizontalScroll(rememberScrollState()) else Modifier)
+                        .padding(horizontal = side)
+                        .height(30.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Focusable(
                         onClick = { openCategories() },
                         onFocus = { if (it) gridOwnsFocus = false else parkedOnCategory = false },
                         modifier = Modifier
                             .width(chanW)
-                            .height(28.dp)
+                            .height(30.dp)
                             .focusRequester(categoryButton)
-                            .onPreviewKeyEvent { ev ->
-                                if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                when (ev.nativeKeyEvent.keyCode) {
-                                    KeyEvent.KEYCODE_DPAD_DOWN -> if (rows.isNotEmpty()) {
-                                        focusTick++
-                                        true
-                                    } else {
-                                        false
-                                    }
-                                    KeyEvent.KEYCODE_DPAD_UP -> {
-                                        runCatching { refreshButton.requestFocus() }
-                                        true
-                                    }
-                                    else -> false
-                                }
-                            },
+                            .then(headerKeys),
                         shape = RoundedCornerShape(8.dp),
                         color = Tv.Surface2,
                         contentAlignment = Alignment.CenterStart
@@ -647,29 +679,64 @@ fun GuideScreen(
                         }
                     }
                     Spacer(Modifier.width(8.dp))
+                    PillButton("Now", { jumpTo(System.currentTimeMillis()) }, modifier = headerButton, onFocus = inHeader)
+                    Spacer(Modifier.width(8.dp))
+                    val tonight = tonightStart(now, TimeZone.getDefault())
+                    // Dimmed once 7 PM has passed. It keeps focus, so the highlight does not move by itself.
+                    PillButton("Tonight", { tonight?.let { jumpTo(it) } }, modifier = headerButton, enabled = tonight != null, onFocus = inHeader)
+                    Spacer(Modifier.width(8.dp))
+                    PillButton("Tomorrow", { jumpTo(sameTimeTomorrow(System.currentTimeMillis(), TimeZone.getDefault())) }, modifier = headerButton, onFocus = inHeader)
+                    Spacer(if (narrow) Modifier.width(8.dp) else Modifier.weight(1f))
+                    PillButton(
+                        if (guideRefreshing) "Refreshing" else "Refresh guide",
+                        {
+                            // A hand refresh still downloads, even when an automatic one would wait.
+                            EpgCache.noteManualRefresh()
+                            onRefreshGuide()
+                        },
+                        modifier = headerButton,
+                        enabled = !guideRefreshing,
+                        onFocus = inHeader
+                    )
+                }
+
+                // The times along the top of the grid. A time on another day says which.
+                Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 4.dp).height(22.dp)) {
+                    Spacer(Modifier.width(chanW + 8.dp))
                     Box(Modifier.width(gridW).fillMaxHeight()) {
                         val rulerNow = (now - windowStart).toFloat() / SLOT
                         if (rulerNow in 0f..slots.toFloat()) {
                             Box(
                                 Modifier
-                                    .offset(x = slotW * rulerNow - 4.dp)
+                                    .offset(x = slotW * rulerNow - 3.dp)
                                     .align(Alignment.BottomStart)
-                                    .size(8.dp)
-                                    .clip(RoundedCornerShape(4.dp))
+                                    .size(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
                                     .background(Tv.Accent)
                             )
                         }
+                        val zone = TimeZone.getDefault()
                         for (k in 0 until slots) {
-                            Row(Modifier.offset(x = slotW * k).fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
+                            val time = windowStart + k * SLOT
+                            val day = dayMark(time, now, zone)
+                            // Said on the first time shown, and again where midnight falls inside the window.
+                            val mark = day?.takeIf { k == 0 || it != dayMark(time - SLOT, now, zone) }
+                            Row(Modifier.offset(x = slotW * k), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.width(1.dp).height(16.dp).background(Color(0x1AFFFFFF)))
                                 Spacer(Modifier.width(8.dp))
-                                Text(formatTime(windowStart + k * SLOT), style = TvType.CaptionStrong, color = Tv.Ink3, maxLines = 1)
+                                Text(
+                                    if (mark == null) formatTime(time) else "$mark ${formatTime(time)}",
+                                    style = TvType.CaptionStrong,
+                                    color = Tv.Ink3,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
                 }
 
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
+                val rowH = guideRowDp(options.twoLineNames || options.twoLineTitles, LocalDensity.current.fontScale)
+                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 2.dp, bottom = 8.dp)) {
                     // The line for now sits behind the cells, so it shows between rows without covering titles.
                     val nowX = (now - windowStart).toFloat() / SLOT
                     if (rows.isNotEmpty() && nowX >= 0f && nowX <= slots) {
@@ -678,7 +745,7 @@ fun GuideScreen(
                                 .padding(start = side + chanW + 8.dp + slotW * nowX - 1.dp)
                                 .width(2.dp)
                                 .fillMaxHeight()
-                                .heightIn(max = nowLineMaxDp(rows.size, density = LocalDensity.current.density).dp)
+                                .heightIn(max = nowLineMaxDp(rows.size, rowH, LocalDensity.current.density).dp)
                                 .background(Tv.Accent)
                         )
                     }
@@ -715,6 +782,7 @@ fun GuideScreen(
                                     ch = ch,
                                     cells = cellsOf(ch),
                                     rowIndex = i,
+                                    height = rowH.dp,
                                     // Only the row that holds the highlight gets the focus value. Other rows keep the same
                                     // argument from one focus move to the next, so Compose skips them.
                                     focus = if (i == shown.row) shown else NO_ROW_FOCUS,
@@ -873,7 +941,7 @@ private fun GuideDetails(ch: LiveChannel, p: Program?, now: Long, narrow: Boolea
         maxLines = if (twoTitles && p != null) 2 else 1,
         overflow = TextOverflow.Ellipsis
     )
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(4.dp))
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         if (live) LivePill()
         Text(
@@ -896,10 +964,10 @@ private fun GuideDetails(ch: LiveChannel, p: Program?, now: Long, narrow: Boolea
         value = if (p == null) "" else withContext(Dispatchers.IO) { EpgCache.descriptionFor(ch.epgId, ch.providerName, p.start) }
     }
     if (p != null && desc.isNotBlank()) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text(desc, style = TvType.Small, color = Tv.Ink2, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 560.dp))
     } else if (p == null) {
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(4.dp))
         Text("No guide information for this channel.", style = TvType.Small, color = Tv.Ink3)
     }
 }
@@ -909,6 +977,7 @@ private fun GuideRow(
     ch: LiveChannel,
     cells: List<GuideCell>,
     rowIndex: Int,
+    height: Dp,
     focus: GuideFocus,
     target: FocusRequester,
     windowStart: Long,
@@ -929,7 +998,7 @@ private fun GuideRow(
     onFocused: (Long?) -> Unit,
     targetHolders: IntArray
 ) {
-    Row(Modifier.fillMaxWidth().height(ROW_DP.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
         val isTargetChannel = focus.row == rowIndex && focus.start == null
         if (isTargetChannel) HoldsTarget(targetHolders)
         Focusable(
@@ -937,7 +1006,7 @@ private fun GuideRow(
             modifier = Modifier
                 .width(chanW)
                 .fillMaxHeight()
-                .padding(vertical = 3.dp)
+                .padding(vertical = 2.dp)
                 .then(if (isTargetChannel) Modifier.focusRequester(target) else Modifier),
             shape = RoundedCornerShape(8.dp),
             onFocus = { if (it) onFocused(null) },
@@ -1001,7 +1070,7 @@ private fun GuideRow(
                                 .offset(x = left)
                                 .width(right - left)
                                 .fillMaxHeight()
-                                .padding(vertical = 3.dp, horizontal = 2.dp)
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
                                 .then(if (isTarget) Modifier.focusRequester(target) else Modifier),
                             shape = RoundedCornerShape(7.dp),
                             color = if (isOnNow(p, now)) Tv.Surface2 else Tv.Surface,
@@ -1077,7 +1146,30 @@ internal fun nowLineMaxDp(rows: Int, rowDp: Float = ROW_DP, density: Float): Flo
     return px / density
 }
 
-private const val ROW_DP = 50f
+/** A channel row: a title line with the time under it, or a one-line channel name. */
+private const val ROW_DP = 40f
+
+/** A channel row when two-line channel names or titles are on. */
+private const val TALL_ROW_DP = 42f
+
+/** A row's height. It grows with the system's text size, so larger text is not clipped. */
+internal fun guideRowDp(twoLines: Boolean, fontScale: Float): Float =
+    (if (twoLines) TALL_ROW_DP else ROW_DP) * fontScale.coerceAtLeast(1f)
+
+/**
+ * The height of the details above the grid. It holds the title, the channel line and two lines of
+ * description, and on a TV is never shorter than the preview with its label.
+ */
+internal fun guideHeadDp(narrow: Boolean, twoTitles: Boolean, fontScale: Float): Float {
+    val text = when {
+        narrow -> if (twoTitles) 112f else 90f
+        else -> if (twoTitles) 120f else 108f
+    } * fontScale.coerceAtLeast(1f)
+    return if (narrow) text else maxOf(text, PREVIEW_HEAD_DP)
+}
+
+/** Top padding, the 90 dp preview, its gap and the "Watching" line. */
+private const val PREVIEW_HEAD_DP = 114f
 
 /** Channel names in the grid's first column. Made once, not for every row on every frame. */
 private val ROW_NAME_STYLE = TvType.SmallStrong.copy(lineHeight = TvType.SmallStrong.fontSize * 1.15f)
