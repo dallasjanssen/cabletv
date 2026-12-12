@@ -39,7 +39,7 @@ fun userStatePrefsName(profileId: String): String =
     if (profileId == ProfileStore.DEFAULT_ID) "cabletv_user_state" else "cabletv_user_state_$profileId"
 
 /**
- * Favorites, recently watched channels and on-demand resume points.
+ * Favorites, pinned categories, recently watched channels and on-demand resume points.
  * None of this is secret, so it lives in ordinary preferences.
  */
 class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_ID) {
@@ -65,6 +65,19 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
     /** Replaces the favorites with [ids]. Used when sync copies another TV's favorites. */
     fun replaceFavorites(ids: Set<String>) {
         prefs.edit().putStringSet(K_FAV, HashSet(ids)).apply()
+    }
+
+    /** Categories kept at the top of the category list. */
+    fun pinnedCategories(): Set<String> =
+        try { prefs.getStringSet(K_PINNED, emptySet())?.toSet() ?: emptySet() } catch (e: Exception) { emptySet() }
+
+    /** Pins or unpins a category. Returns true when it is now pinned. */
+    fun togglePinnedCategory(name: String): Boolean {
+        val set = pinnedCategories().toMutableSet()
+        val added = !set.remove(name)
+        if (added) set.add(name)
+        prefs.edit().putStringSet(K_PINNED, set).apply()
+        return added
     }
 
     /** Channel IDs, most recently watched first. */
@@ -274,6 +287,7 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         const val K_SERIES = "series_progress"
         const val K_HIDDEN = "hidden_filters"
         const val K_REMIND = "reminders"
+        const val K_PINNED = "pinned_categories"
         const val MAX_RECENT = 20
     }
 }

@@ -64,6 +64,7 @@ object TvIcons {
     val Lock = outline("lock", "M6 10.5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z", "M8 10.5V7.5a4 4 0 0 1 8 0v3")
     val Download = outline("download", "M12 3v12M7 10l5 5 5-5M4 20h16")
     val Search = outline("search", "M18 11a7 7 0 1 1-14 0a7 7 0 1 1 14 0z", "M20 20l-4-4")
+    val Pin = filled("pin", "M8 3h8v2h-1v5l3 3v2h-5v6l-1 1-1-1v-6H6v-2l3-3V5H8z")
     val Check = outline("check", "M5 12.5l4.5 4.5L19 7.5")
     val Plus = outline("plus", "M12 5v14M5 12h14")
     val Back = outline("back", "M15 6l-6 6 6 6")

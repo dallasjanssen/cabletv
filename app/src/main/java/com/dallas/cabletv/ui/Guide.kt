@@ -54,6 +54,8 @@ import java.util.TimeZone
 private const val SLOT = 30 * 60_000L
 private const val HOUR = 60 * 60_000L
 private const val ROW_PAGE = 6
+/** How long the highlight rests on a category before the grid shows it, so scrolling the list stays smooth. */
+private const val PREVIEW_DELAY_MS = 200L
 
 /** Holding Up this many auto-repeats jumps straight from the grid to the category bar, past the rows in between. */
 internal const val HOLD_UP_REPEATS = 6
@@ -68,6 +70,9 @@ const val GROUP_ALL = "All channels"
 
 /** Where the guide's highlight is: a row, and a programme's start time, or null for the channel name. */
 private data class GuideFocus(val row: Int, val start: Long?)
+
+/** Where the grid was when the category panel opened, for Back to return to. */
+private data class GuideSpot(val focus: GuideFocus, val anchor: Long, val scrollIndex: Int, val scrollOffset: Int)
 
 /** What a row that does not hold the highlight is given. A row only reads focus for its own index, so this changes nothing it draws. */
 private val NO_ROW_FOCUS = GuideFocus(-1, null)
@@ -129,7 +134,8 @@ private fun channelForNumber(typed: String, channels: List<LiveChannel>, rows: L
 /**
  * The program guide: channels down the side, half hours across the top, and a line for now.
  * The top shows details of the highlighted show and a small preview of the channel playing.
- * Left from a channel name opens the category list. Number keys jump to a channel.
+ * Left from the show on now goes to the channel name, and Left again opens the category list.
+ * The grid follows the highlighted category. Number keys jump to a channel.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -148,6 +154,8 @@ fun GuideScreen(
     onRemind: (LiveChannel, Program) -> Unit,
     onRecord: (LiveChannel, Program) -> Unit,
     onToggleFavorite: (LiveChannel) -> Unit,
+    pinnedGroups: Set<String>,
+    onTogglePin: (String) -> Unit,
     onPreviewBounds: (Rect?) -> Unit,
     showToast: (String) -> Unit,
     guideRefreshing: Boolean,
@@ -168,10 +176,16 @@ fun GuideScreen(
             onGroupChange(GROUP_ALL)
         }
     }
-    val rows = remember(channels, group, favorites, recents, customGroups, options.sortByWatchTime, watchCounts) {
-        val filtered = rowsFor(group, channels, favorites, recents, customGroups)
+    // The category the grid previews while the category panel is open. Null while it shows the chosen one.
+    var previewGroup by remember { mutableStateOf<String?>(null) }
+    val viewGroup = previewGroup ?: group
+    fun rowsOf(g: String): List<LiveChannel> {
+        val filtered = rowsFor(g, channels, favorites, recents, customGroups)
         // Watch time is applied after the category, so a custom group keeps its members and then reorders them.
-        if (options.sortByWatchTime) sortGuideRows(filtered, watchCounts) else filtered
+        return if (options.sortByWatchTime) sortGuideRows(filtered, watchCounts) else filtered
+    }
+    val rows = remember(channels, viewGroup, favorites, recents, customGroups, options.sortByWatchTime, watchCounts) {
+        rowsOf(viewGroup)
     }
     @Suppress("UNUSED_VARIABLE") val epgVersion = guide.version
     // Entries that end before they start turn up in real feeds. They are skipped so cells never get a negative width.
@@ -210,6 +224,13 @@ fun GuideScreen(
     if (focus.row > rows.lastIndex && rows.isNotEmpty()) focus = GuideFocus(rows.lastIndex, null)
     var focusTick by remember { mutableIntStateOf(1) }
     var showCategories by remember { mutableStateOf(false) }
+    // The category highlighted in the panel, and where the grid was when the panel opened.
+    var highlightedGroup by remember { mutableStateOf<String?>(null) }
+    var spotBefore by remember { mutableStateOf<GuideSpot?>(null) }
+    // Set when a scroll position has just been put back, which the layout only shows a frame later.
+    val settleScroll = remember { booleanArrayOf(false) }
+    // The row on which a held Left is still undecided: released, it goes to the channel name.
+    val pendingLeft = remember { intArrayOf(-1) }
     var menuFor by remember { mutableStateOf<LiveChannel?>(null) }
     var programMenu by remember { mutableStateOf<ProgramChoice?>(null) }
     var digits by remember { mutableStateOf("") }
@@ -227,7 +248,57 @@ fun GuideScreen(
     var parkedOnCategory by remember { mutableStateOf(false) }
     var hadRows by remember { mutableStateOf(rows.isNotEmpty()) }
 
+    fun openCategories() {
+        gridOwnsFocus = false
+        spotBefore = GuideSpot(focus, anchor, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
+        highlightedGroup = null
+        showCategories = true
+    }
+
+    // Puts a category in the grid with the highlight on its first row.
+    fun showFirstRow(list: List<LiveChannel>) {
+        // Set here so the "rows arrived" step leaves the highlight where it is.
+        hadRows = list.isNotEmpty()
+        anchor = maxOf(now, windowStart)
+        focus = GuideFocus(0, list.firstOrNull()?.let { cellAt(it, anchor, windowStart + 4 * SLOT) })
+        listState.requestScrollToItem(0)
+    }
+
+    // Puts the chosen category back, with the highlight and scroll where they were.
+    fun restoreSpot() {
+        if (previewGroup == null) return
+        previewGroup = null
+        val spot = spotBefore ?: return
+        hadRows = rowsOf(group).isNotEmpty()
+        anchor = spot.anchor
+        focus = spot.focus
+        listState.requestScrollToItem(spot.scrollIndex, spot.scrollOffset)
+        settleScroll[0] = true
+    }
+
+    fun pickGroup(g: String) {
+        onGroupChange(g)
+        previewGroup = null
+        showFirstRow(rowsOf(g))
+        showCategories = false
+        focusTick++
+    }
+
+    // The grid follows the highlighted category. The short wait skips the ones only passed over.
+    LaunchedEffect(highlightedGroup, showCategories) {
+        val g = highlightedGroup ?: return@LaunchedEffect
+        if (!showCategories || g == viewGroup) return@LaunchedEffect
+        delay(PREVIEW_DELAY_MS)
+        if (g == group) {
+            restoreSpot()
+        } else {
+            previewGroup = g
+            showFirstRow(rowsOf(g))
+        }
+    }
+
     BackHandler(enabled = showCategories) {
+        restoreSpot()
         showCategories = false
         focusTick++
     }
@@ -249,6 +320,10 @@ fun GuideScreen(
                 }
             }
             return@LaunchedEffect
+        }
+        if (settleScroll[0]) {
+            settleScroll[0] = false
+            withFrameNanos { }
         }
         val info = listState.layoutInfo
         val visible = info.visibleItemsInfo
@@ -319,7 +394,6 @@ fun GuideScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-    val outerNarrow = maxWidth < 600.dp
     TabScaffold(
         Tab.Guide,
         nav,
@@ -368,7 +442,7 @@ fun GuideScreen(
 
             // Works out the new highlight. handleKey below then moves real focus to it.
             // Right and Left follow the row's programmes in order, so every one can be reached.
-            fun moveIn(code: Int): Boolean {
+            fun moveIn(code: Int, repeatCount: Int): Boolean {
                 val ch = rows.getOrNull(focus.row) ?: return false
                 val f = focus
                 when (code) {
@@ -420,22 +494,20 @@ fun GuideScreen(
                         }
                     }
                     KeyEvent.KEYCODE_DPAD_LEFT -> {
-                        if (f.start == null) {
-                            gridOwnsFocus = false
-                            showCategories = true
-                            return true
+                        val cells = if (f.start == null) emptyList() else cellsOf(ch)
+                        val i = if (f.start == null) null else cells.indexOfFirst { it.start == f.start }
+                        when (guideLeft(cells, i, System.currentTimeMillis(), ch.catchup, repeatCount)) {
+                            GuideLeft.Categories -> openCategories()
+                            GuideLeft.ChannelName -> focus = GuideFocus(f.row, null)
+                            GuideLeft.Earlier -> {
+                                val prev = stepLeft(cells, i ?: return true, windowStart, earliest)
+                                windowStart = prev.windowStart
+                                prev.start?.let { anchor = maxOf(it, windowStart) }
+                                focus = GuideFocus(f.row, prev.start)
+                            }
+                            GuideLeft.OnRelease -> pendingLeft[0] = f.row
+                            GuideLeft.Stay -> Unit
                         }
-                        val cells = cellsOf(ch)
-                        val i = cells.indexOfFirst { it.start == f.start }
-                        // "No guide information" goes straight to the channel name.
-                        if (i < 0 || cells[i].program === NO_INFO) {
-                            focus = GuideFocus(f.row, null)
-                            return true
-                        }
-                        val prev = stepLeft(cells, i, windowStart, earliest)
-                        windowStart = prev.windowStart
-                        prev.start?.let { anchor = maxOf(it, windowStart) }
-                        focus = GuideFocus(f.row, prev.start)
                     }
                     else -> return false
                 }
@@ -448,10 +520,23 @@ fun GuideScreen(
                     runCatching { categoryButton.requestFocus() }
                     return@guideTrace true
                 }
+                // Any further press, or the repeat that makes it a hold, settles an undecided Left.
+                pendingLeft[0] = -1
                 val before = focus to windowStart
-                val handled = guideTrace("guide:moveIn") { moveIn(code) }
+                val handled = guideTrace("guide:moveIn") { moveIn(code, repeatCount) }
                 if (handled && (focus to windowStart) != before) focusTick++
                 handled
+            }
+
+            // A short Left from the show on now, on a channel with catch-up, moves when the key comes up.
+            fun releaseKey(code: Int): Boolean {
+                if (code != KeyEvent.KEYCODE_DPAD_LEFT) return false
+                val row = pendingLeft[0]
+                pendingLeft[0] = -1
+                if (row != focus.row || focus.start == null) return false
+                focus = GuideFocus(row, null)
+                focusTick++
+                return true
             }
 
             Column(
@@ -530,10 +615,7 @@ fun GuideScreen(
                 // The category button and the times along the top of the grid.
                 Row(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 8.dp).height(30.dp), verticalAlignment = Alignment.CenterVertically) {
                     Focusable(
-                        onClick = {
-                            gridOwnsFocus = false
-                            showCategories = true
-                        },
+                        onClick = { openCategories() },
                         onFocus = { if (it) gridOwnsFocus = false else parkedOnCategory = false },
                         modifier = Modifier
                             .width(chanW)
@@ -560,7 +642,7 @@ fun GuideScreen(
                         contentAlignment = Alignment.CenterStart
                     ) {
                         Row(Modifier.padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(cleanDisplayName(group), style = TvType.CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Text(cleanDisplayName(viewGroup), style = TvType.CaptionStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Icon(TvIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                     }
@@ -607,10 +689,10 @@ fun GuideScreen(
                             modifier = Modifier.align(Alignment.Center)
                         )
                         rows.isEmpty() -> EmptyState(
-                            title = if (group == GROUP_FAVORITES) "No favorites yet" else "Nothing here yet",
+                            title = if (viewGroup == GROUP_FAVORITES) "No favorites yet" else "Nothing here yet",
                             body = when {
-                                group == GROUP_FAVORITES -> "Pick All channels, press OK on a channel name, then choose Add to favorites."
-                                group in customGroups -> "None of the channels in this group are in the current list."
+                                viewGroup == GROUP_FAVORITES -> "Pick All channels, press OK on a channel name, then choose Add to favorites."
+                                viewGroup in customGroups -> "None of the channels in this group are in the current list."
                                 else -> "Channels you watch show up here."
                             },
                             modifier = Modifier.align(Alignment.Center)
@@ -621,8 +703,11 @@ fun GuideScreen(
                                 .fillMaxSize()
                                 .padding(horizontal = side)
                                 .onPreviewKeyEvent { ev ->
-                                    if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                                    handleKey(ev.nativeKeyEvent.keyCode, ev.nativeKeyEvent.repeatCount)
+                                    when (ev.type) {
+                                        KeyEventType.KeyDown -> handleKey(ev.nativeKeyEvent.keyCode, ev.nativeKeyEvent.repeatCount)
+                                        KeyEventType.KeyUp -> releaseKey(ev.nativeKeyEvent.keyCode)
+                                        else -> false
+                                    }
                                 }
                         ) {
                             itemsIndexed(rows, key = { _, c -> c.id }) { i, ch ->
@@ -695,26 +780,26 @@ fun GuideScreen(
             exit = slideOutHorizontally { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterStart)
         ) {
-            val items = (listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL) + customGroups.keys + groups).distinct()
             CategoryPanel(
                 title = "Show in the guide",
-                items = items,
+                items = categoryItems((customGroups.keys + groups).toList(), pinnedGroups),
                 selected = group,
                 countOf = { g -> rowsFor(g, channels, favorites, recents, customGroups).size },
-                onPick = { g ->
-                    onGroupChange(g)
-                    showCategories = false
-                    val list = rowsFor(g, channels, favorites, recents, customGroups)
-                    // The picked category puts the highlight on its first row, so the "rows arrived" step leaves it there.
-                    hadRows = list.isNotEmpty()
-                    anchor = maxOf(now, windowStart)
-                    focus = GuideFocus(0, list.firstOrNull()?.let { cellAt(it, anchor, windowEnd(windowStart, outerNarrow)) })
-                    focusTick++
-                },
+                onPick = { g -> pickGroup(g) },
+                // Right keeps the highlighted category. On the one already chosen it just goes back to the grid.
                 onClose = {
-                    showCategories = false
-                    focusTick++
-                }
+                    val g = highlightedGroup
+                    if (g != null && g != group) {
+                        pickGroup(g)
+                    } else {
+                        restoreSpot()
+                        showCategories = false
+                        focusTick++
+                    }
+                },
+                onHighlight = { highlightedGroup = it },
+                pinned = pinnedGroups,
+                onTogglePin = onTogglePin
             )
         }
 
@@ -778,9 +863,6 @@ fun GuideScreen(
         }
     }
 }
-
-/** The window end used when a category is picked, before the grid has measured itself. */
-private fun windowEnd(start: Long, narrow: Boolean) = start + (if (narrow) 2 else 4) * SLOT
 
 @Composable
 private fun GuideDetails(ch: LiveChannel, p: Program?, now: Long, narrow: Boolean, showNumbers: Boolean, twoTitles: Boolean) {
@@ -974,7 +1056,14 @@ private fun HoldsTarget(holders: IntArray) {
 /** The categories a channel list can show: favorites, recents, everything, then the provider's groups. */
 fun groupsOf(channels: List<LiveChannel>): List<String> = channels.map(::groupOf).distinct().sorted()
 
-fun categoryItems(groups: List<String>): List<String> = (listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL) + groups).distinct()
+/** The categories in the order the panel lists them: the three fixed ones, the pinned ones, then the rest. */
+fun categoryItems(groups: List<String>, pinned: Set<String> = emptySet()): List<String> {
+    val (first, rest) = (groups.distinct() - FIXED_GROUPS).partition { it in pinned }
+    return FIXED_GROUPS + first + rest
+}
+
+/** Always at the top of the list, so there is nothing to pin. */
+private val FIXED_GROUPS = listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL)
 
 /**
  * Tallest the guide's now-line may be, in dp. It stops at the last channel row.
@@ -1049,6 +1138,27 @@ internal fun stepLeft(cells: List<GuideCell>, index: Int, windowStart: Long, ear
     return GuideStep(prev.start, w)
 }
 
+/** What a press of Left does in the grid. */
+internal enum class GuideLeft { Categories, ChannelName, Earlier, OnRelease, Stay }
+
+/**
+ * Left from cell [index] of a row, or from the channel name when [index] is null. The show on [now]
+ * goes straight to the channel name. With [catchup] a hold walks back into earlier shows instead, so
+ * the first press waits for its release. Other shows step to the one before. Only a fresh press on
+ * the channel name opens the categories, so a hold stops there.
+ */
+internal fun guideLeft(cells: List<GuideCell>, index: Int?, now: Long, catchup: Boolean, repeatCount: Int): GuideLeft {
+    if (index == null) return if (repeatCount == 0) GuideLeft.Categories else GuideLeft.Stay
+    val cell = cells.getOrNull(index) ?: return GuideLeft.ChannelName
+    if (cell.program === NO_INFO) return GuideLeft.ChannelName
+    // The show drawn under now, else a longer show still running around a nested one.
+    var onNow = cells.indexOfFirst { now >= it.start && now < it.end }
+    if (onNow < 0) onNow = cells.indexOfFirst { now >= it.start && now < it.program.end }
+    if (index != onNow) return GuideLeft.Earlier
+    if (!catchup) return GuideLeft.ChannelName
+    return if (repeatCount == 0) GuideLeft.OnRelease else GuideLeft.Earlier
+}
+
 /** The start of the half hour on the local clock at or before [t]. [offsetMs] is the zone's offset from UTC. */
 internal fun localSlotStart(t: Long, offsetMs: Long): Long = Math.floorDiv(t + offsetMs, SLOT) * SLOT - offsetMs
 
@@ -1076,11 +1186,27 @@ fun CategoryPanel(
     countOf: (String) -> Int,
     onPick: (String) -> Unit,
     onClose: () -> Unit,
-    onHighlight: (String) -> Unit = {}
+    onHighlight: (String) -> Unit = {},
+    pinned: Set<String> = emptySet(),
+    onTogglePin: (String) -> Unit = {}
 ) {
     val start = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val at = items.indexOf(selected).coerceAtLeast(0)
+    // The category focus is sent to: the one showing when the panel opened, or the last one pinned.
+    var focusOn by remember { mutableStateOf(items.getOrNull(at)) }
+    var pinTick by remember { mutableIntStateOf(0) }
+    // True from the moment OK has been held long enough until it is released, so the hold does not also pick.
+    val held = remember { booleanArrayOf(false) }
+    // Pinning moves the category, so focus follows it to its new place.
+    LaunchedEffect(pinTick) {
+        if (pinTick == 0) return@LaunchedEffect
+        listState.scrollToItem((items.indexOf(focusOn) - 3).coerceAtLeast(0))
+        repeat(3) {
+            withFrameNanos { }
+            if (runCatching { start.requestFocus() }.isSuccess) return@LaunchedEffect
+        }
+    }
     LaunchedEffect(Unit) {
         listState.scrollToItem((at - 3).coerceAtLeast(0))
         withFrameNanos { }
@@ -1101,15 +1227,40 @@ fun CategoryPanel(
                 }
         ) {
             LazyColumn(Modifier.weight(1f), state = listState, contentPadding = PaddingValues(horizontal = 12.dp)) {
-                itemsIndexed(items, key = { _, g -> g }) { i, g ->
+                itemsIndexed(items, key = { _, g -> g }) { _, g ->
                     Focusable(
                         onClick = { onPick(g) },
-                        modifier = (if (i == at) Modifier.focusRequester(start) else Modifier).fillMaxWidth().height(42.dp),
+                        modifier = (if (g == focusOn) Modifier.focusRequester(start) else Modifier)
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .onPreviewKeyEvent { ev ->
+                                val native = ev.nativeKeyEvent
+                                if (!isOkKey(native.keyCode)) return@onPreviewKeyEvent false
+                                if (ev.type == KeyEventType.KeyDown && native.repeatCount > 0) {
+                                    if (!held[0] && g !in FIXED_GROUPS) {
+                                        focusOn = g
+                                        onTogglePin(g)
+                                        pinTick++
+                                    }
+                                    held[0] = true
+                                    true
+                                } else if (ev.type == KeyEventType.KeyDown) {
+                                    held[0] = false
+                                    false
+                                } else {
+                                    // The release of a hold is kept from the button, which would pick the category.
+                                    held[0].also { held[0] = false }
+                                }
+                            },
                         shape = RoundedCornerShape(9.dp),
                         contentAlignment = Alignment.CenterStart,
                         onFocus = { focused -> if (focused) onHighlight(g) }
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (g in pinned && g !in FIXED_GROUPS) {
+                                Icon(TvIcons.Pin, contentDescription = "Pinned", tint = if (LocalFocused.current) Tv.FocusInk else Tv.Accent, modifier = Modifier.size(14.dp))
+                                Spacer(Modifier.width(8.dp))
+                            }
                             Text(cleanDisplayName(g), style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             if (g == selected) {
                                 Icon(TvIcons.Check, contentDescription = "Showing", tint = if (LocalFocused.current) Tv.FocusInk else Tv.Accent, modifier = Modifier.size(16.dp))
@@ -1120,9 +1271,13 @@ fun CategoryPanel(
                     }
                 }
             }
+            Text("Hold OK to pin", style = TvType.Caption, color = Tv.Ink3, modifier = Modifier.padding(horizontal = 24.dp).padding(top = 10.dp))
         }
     }
 }
+
+private fun isOkKey(code: Int) =
+    code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 /** Opens with OK on a channel name: watch it, or add or remove it from favorites. */
 @Composable

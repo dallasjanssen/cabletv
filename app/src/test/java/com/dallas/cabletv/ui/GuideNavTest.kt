@@ -139,3 +139,70 @@ class HoldUpJumpTest {
         org.junit.Assert.assertFalse(holdUpJumpsToHeader(down, 40))
     }
 }
+
+class GuideLeftTest {
+    private val hour = 3_600_000L
+    private val cells = guideCells(
+        listOf(Program("Earlier", hour, 2 * hour), Program("Now", 2 * hour, 3 * hour), Program("Later", 3 * hour, 4 * hour))
+    )
+    private val now = 2 * hour + 1
+
+    private fun left(index: Int?, catchup: Boolean = false, repeat: Int = 0) = guideLeft(cells, index, now, catchup, repeat)
+
+    @org.junit.Test
+    fun theShowOnNowGoesStraightToTheChannelName() {
+        assertEquals(GuideLeft.ChannelName, left(1))
+        assertEquals(GuideLeft.ChannelName, left(1, repeat = 3))
+    }
+
+    @org.junit.Test
+    fun withCatchupAShortPressWaitsAndAHoldWalksBack() {
+        assertEquals(GuideLeft.OnRelease, left(1, catchup = true))
+        assertEquals(GuideLeft.Earlier, left(1, catchup = true, repeat = 1))
+    }
+
+    @org.junit.Test
+    fun laterAndEarlierShowsStepBack() {
+        assertEquals(GuideLeft.Earlier, left(2))
+        assertEquals(GuideLeft.Earlier, left(2, catchup = true, repeat = 2))
+        assertEquals(GuideLeft.Earlier, left(0, catchup = true))
+    }
+
+    @org.junit.Test
+    fun onlyAFreshPressOnTheNameOpensCategories() {
+        assertEquals(GuideLeft.Categories, left(null))
+        assertEquals(GuideLeft.Stay, left(null, repeat = 1))
+    }
+
+    @org.junit.Test
+    fun aLongShowAroundANestedOneCountsAsOnNow() {
+        val nested = guideCells(listOf(Program("Long", 0L, 3 * hour), Program("Short", hour, hour + 1)))
+        assertEquals(GuideLeft.ChannelName, guideLeft(nested, 0, now, false, 0))
+    }
+}
+
+class CategoryOrderTest {
+    @org.junit.Test
+    fun pinnedCategoriesFollowTheFixedOnes() {
+        assertEquals(
+            listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL, "Movies", "Sports", "Kids", "News"),
+            categoryItems(listOf("Kids", "Movies", "News", "Sports"), setOf("Sports", "Movies", "Gone"))
+        )
+    }
+
+    @org.junit.Test
+    fun withoutPinsTheListIsUnchanged() {
+        assertEquals(
+            listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL, "Kids", "News"),
+            categoryItems(listOf("Kids", "News", "Kids"))
+        )
+    }
+
+    @org.junit.Test
+    fun theFixedOnesDoNotMoveOrRepeat() {
+        assertEquals(
+            listOf(GROUP_FAVORITES, GROUP_RECENT, GROUP_ALL, "News"),
+            categoryItems(listOf("News", GROUP_ALL), setOf(GROUP_ALL))
+        )
+    }
+}

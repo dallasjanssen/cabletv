@@ -518,6 +518,8 @@ fun LiveTvScreen(
     onPreview: (String?) -> Unit,
     onStep: (Int) -> Unit,
     onToggleFavorite: (LiveChannel) -> Unit,
+    pinnedGroups: Set<String>,
+    onTogglePin: (String) -> Unit,
     onReplay: (LiveChannel, Program) -> Unit,
     onReturnToLive: () -> Unit,
     onOpenGuide: () -> Unit,
@@ -1180,6 +1182,8 @@ fun LiveTvScreen(
                 guide = guide,
                 group = group,
                 onGroupChange = onGroupChange,
+                pinnedGroups = pinnedGroups,
+                onTogglePin = onTogglePin,
                 onPick = {
                     close()
                     tune(it)
@@ -1482,6 +1486,8 @@ private fun ChannelListPanel(
     guide: GuideData,
     group: String,
     onGroupChange: (String) -> Unit,
+    pinnedGroups: Set<String>,
+    onTogglePin: (String) -> Unit,
     onPick: (Int) -> Unit,
     onHighlight: (Int) -> Unit,
     onClose: () -> Unit
@@ -1534,7 +1540,7 @@ private fun ChannelListPanel(
             if (picking) {
                 CategoryPanel(
                     title = "Categories",
-                    items = categoryItems(groups),
+                    items = categoryItems(groups, pinnedGroups),
                     selected = group,
                     countOf = { g -> channelsIn(g, channels, favorites, recents).size },
                     onPick = { g ->
@@ -1542,7 +1548,9 @@ private fun ChannelListPanel(
                         picking = false
                     },
                     onClose = { picking = false },
-                    onHighlight = onGroupChange
+                    onHighlight = onGroupChange,
+                    pinned = pinnedGroups,
+                    onTogglePin = onTogglePin
                 )
             }
             if (!picking || !narrow) {

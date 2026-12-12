@@ -447,6 +447,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val userState = remember(profileId) { UserStateStore(context, profileId) }
     var favorites by remember(userState) { mutableStateOf(userState.favorites()) }
     var recents by remember(userState) { mutableStateOf(userState.recents()) }
+    var pinnedGroups by remember(userState) { mutableStateOf(userState.pinnedCategories()) }
+    val togglePin: (String) -> Unit = { group ->
+        userState.togglePinnedCategory(group)
+        pinnedGroups = userState.pinnedCategories()
+    }
     val toggleFavorite: (LiveChannel) -> Unit = { ch ->
         userState.toggleFavorite(ch.id)
         favorites = userState.favorites()
@@ -1242,6 +1247,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             profiles = profileStore.profiles()
             pinSet = store.hasPin()
             favorites = userState.favorites()
+            pinnedGroups = userState.pinnedCategories()
             hiddenTerms = hiddenTermsOf(userState.hiddenFilters() ?: settings.hiddenFilters)
         }
         companionHooks.openLink = { companionLink = it }
@@ -1439,6 +1445,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onPreview = { id -> previewId = id },
                         onStep = { stepChannel(it) },
                         onToggleFavorite = toggleFavorite,
+                        pinnedGroups = pinnedGroups,
+                        onTogglePin = togglePin,
                         onReplay = { ch, p -> startReplay(ch, p) },
                         onReturnToLive = { returnToLive("Back to live") },
                         onOpenGuide = { go(Screen.Guide) },
@@ -1505,6 +1513,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onRemind = { ch, program -> remind(ch, program) },
                         onRecord = { ch, program -> record(ch, program) },
                         onToggleFavorite = toggleFavorite,
+                        pinnedGroups = pinnedGroups,
+                        onTogglePin = togglePin,
                         onPreviewBounds = { previewBounds = it },
                         showToast = showToast,
                         guideRefreshing = guideRefreshing,
