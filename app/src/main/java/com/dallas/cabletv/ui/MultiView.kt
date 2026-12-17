@@ -82,8 +82,34 @@ private class Tile(private val context: Context) {
         }
     }
 
+    // Catches a tile that freezes without an error: jump to the live edge, then reload, then give up.
+    private val watchdog = StallWatchdog(
+        tag = "multiview",
+        player = { exo },
+        active = { url != null && !failed && !limited },
+        onStall = { step ->
+            val target = url
+            when {
+                target == null -> Unit
+                step == 1 -> runCatching {
+                    exo.seekToDefaultPosition()
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+                step == 2 -> load(target)
+                else -> {
+                    buffering = false
+                    coverBlack = false
+                    failed = true
+                    exo.stop()
+                }
+            }
+        }
+    )
+
     init {
         exo.addListener(listener)
+        watchdog.start()
     }
 
     fun play(target: String, fallbackUrl: String?) {
@@ -138,6 +164,7 @@ private class Tile(private val context: Context) {
     }
 
     fun release() {
+        watchdog.stop()
         releaseConnection()
         exo.removeListener(listener)
         exo.release()
