@@ -199,8 +199,38 @@ class LivePlayer(private val context: Context) {
         }
     }
 
+    // Catches a picture that freezes without an error: jump to the live edge, then reload, then give up.
+    private val watchdog = StallWatchdog(
+        tag = "live",
+        player = { exo },
+        active = { url != null && !failed && !replay },
+        onStall = { step ->
+            val target = url
+            when {
+                target == null -> Unit
+                step == 1 -> runCatching {
+                    exo.seekToDefaultPosition()
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+                step == 2 -> runCatching {
+                    exo.setMediaItem(liveMediaItem(target))
+                    exo.prepare()
+                    exo.playWhenReady = true
+                }
+                else -> {
+                    buffering = false
+                    zapBlack = false
+                    failed = true
+                    exo.stop()
+                }
+            }
+        }
+    )
+
     init {
         exo.addListener(listener)
+        watchdog.start()
         SleepTimer.attach { stop() }
         ConnectionGate.setLimit(optionsStore.load().maxConnections)
     }
@@ -417,6 +447,7 @@ class LivePlayer(private val context: Context) {
     }
 
     fun release() {
+        watchdog.stop()
         handler.removeCallbacksAndMessages(null)
         releaseConnection()
         exo.removeListener(listener)
