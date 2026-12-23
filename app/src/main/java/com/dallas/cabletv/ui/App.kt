@@ -1562,8 +1562,14 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onType = { key -> searchQuery = typedQuery(searchQuery, key) },
                         channels = channels,
                         favorites = favorites,
+                        profileId = profileId,
                         guide = guide,
                         settings = settings,
+                        onToggleFavorite = { ch ->
+                            val adding = ch.id !in favorites
+                            toggleFavorite(ch)
+                            showToast(if (adding) "Added ${ch.name} to favorites" else "Removed ${ch.name} from favorites")
+                        },
                         onPlayChannel = { ch ->
                             tuneTo(ch)
                             go(Screen.Live)

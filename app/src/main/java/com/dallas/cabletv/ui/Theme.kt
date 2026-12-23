@@ -8,6 +8,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.relocation.BringIntoViewRequester
@@ -44,9 +45,14 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -158,7 +164,8 @@ enum class FocusLook { Fill, Ring }
  * The one focusable building block. Every button, row, card and guide cell uses it, so focus looks
  * the same everywhere and works with a remote, a keyboard and touch. When [enabled] is false it
  * looks dimmed and ignores OK and taps, but it keeps focus, so a button that turns itself off
- * while busy does not drop the highlight somewhere else.
+ * while busy does not drop the highlight somewhere else. With [onHold], holding OK or pressing and
+ * holding does that instead of [onClick].
  */
 @Composable
 fun Focusable(
@@ -170,6 +177,7 @@ fun Focusable(
     focusScale: Float = if (look == FocusLook.Ring) 1.07f else 1.0f,
     enabled: Boolean = true,
     onFocus: ((Boolean) -> Unit)? = null,
+    onHold: (() -> Unit)? = null,
     contentAlignment: Alignment = Alignment.TopStart,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -197,10 +205,16 @@ fun Focusable(
             // instead of recomposing the whole button.
             .drawBehind { drawRect(bg) }
             .then(if (look == FocusLook.Ring) Modifier.border(2.dp, if (ring) Tv.Focus else Color.Transparent, shape) else Modifier)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = { if (enabled) onClick() }
+            .then(
+                if (onHold == null) {
+                    Modifier.clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { if (enabled) onClick() }
+                    )
+                } else {
+                    Modifier.clickOrHold(onClick = { if (enabled) onClick() }, onHold = { if (enabled) onHold() })
+                }
             ),
         contentAlignment = contentAlignment
     ) {
@@ -210,6 +224,62 @@ fun Focusable(
             CompositionLocalProvider(LocalFocused provides false) { content() }
         }
     }
+}
+
+/** Tells a short OK press from a held one, from the key events a remote sends. */
+internal class OkHold {
+    enum class Result { None, Click, Hold }
+    private enum class State { Idle, Pressed, Held }
+
+    private var state = State.Idle
+
+    /** The hold counts at the first key repeat, so the viewer sees it work before letting go. */
+    fun down(repeatCount: Int): Result {
+        if (repeatCount == 0) {
+            state = State.Pressed
+            return Result.None
+        }
+        // Repeats of a press that began on another control are ignored.
+        if (state != State.Pressed) return Result.None
+        state = State.Held
+        return Result.Hold
+    }
+
+    fun up(): Result {
+        val result = if (state == State.Pressed) Result.Click else Result.None
+        state = State.Idle
+        return result
+    }
+}
+
+/** [onClick] for a tap or a short OK, [onHold] for a long press or a held OK. The touch handler alone ignores a held OK. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit): Modifier {
+    val ok = remember { OkHold() }
+    val haptics = LocalHapticFeedback.current
+    return onPreviewKeyEvent { ev ->
+        if (!isOkKey(ev.nativeKeyEvent.keyCode)) return@onPreviewKeyEvent false
+        val result = when (ev.type) {
+            KeyEventType.KeyDown -> ok.down(ev.nativeKeyEvent.repeatCount)
+            KeyEventType.KeyUp -> ok.up()
+            else -> return@onPreviewKeyEvent false
+        }
+        when (result) {
+            OkHold.Result.Click -> onClick()
+            OkHold.Result.Hold -> onHold()
+            OkHold.Result.None -> Unit
+        }
+        true
+    }.combinedClickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onLongClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            onHold()
+        },
+        onClick = onClick
+    )
 }
 
 /** A rounded button. Translucent at rest, white when focused. */

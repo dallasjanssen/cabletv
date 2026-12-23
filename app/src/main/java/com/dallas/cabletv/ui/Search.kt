@@ -57,7 +57,8 @@ internal fun typedQuery(query: String, key: String): String = when (key) {
 /**
  * Finds channels by name or number, shows that are on now, and movies and shows from the provider
  * and Jellyfin. The keyboard is part of the screen, so the system keyboard never covers the results.
- * A connected keyboard types straight into the search too.
+ * A connected keyboard types straight into the search too. Holding OK on a channel, or pressing and
+ * holding it, adds it to favorites or removes it.
  */
 @Composable
 fun SearchScreen(
@@ -67,8 +68,11 @@ fun SearchScreen(
     onType: (String) -> Unit,
     channels: List<LiveChannel>,
     favorites: Set<String>,
+    /** Whose favorites these are. */
+    profileId: String,
     guide: GuideData,
     settings: Settings,
+    onToggleFavorite: (LiveChannel) -> Unit,
     onPlayChannel: (LiveChannel) -> Unit,
     onOpenProgramme: (LiveChannel, Program) -> Unit,
     onOpenVod: (VodItem) -> Unit
@@ -143,7 +147,13 @@ fun SearchScreen(
     val localPending = q.isNotEmpty() &&
         (current == null || current.query != q || current.index !== index || current.catalog !== catalog)
     val onlinePending = jellyfin != null && q.length >= 2 && onlineFor != q
-    val favs = remember(channels, favorites) { channels.filter { it.id in favorites }.distinctBy { it.id } }
+    // A favorite removed here keeps its card, without the star, until the text changes. Focus stays put and a slip can be undone.
+    var removed by remember(profileId, q) { mutableStateOf(emptySet<String>()) }
+    val favs = remember(channels, favorites, removed) { channels.filter { it.id in favorites || it.id in removed }.distinctBy { it.id } }
+    val holdChannel: (LiveChannel) -> Unit = { ch ->
+        if (ch.id in favorites) removed = removed + ch.id
+        onToggleFavorite(ch)
+    }
 
     fun type(key: String) = onType(key)
 
@@ -183,11 +193,11 @@ fun SearchScreen(
                         Column(Modifier.padding(start = 8.dp, end = side, top = 14.dp, bottom = 6.dp)) {
                             Text("Find a channel, movie or show", style = TvType.Headline)
                             Spacer(Modifier.height(6.dp))
-                            Text("Results show up here as you type. Search by channel name or number, or the name of a show.", style = TvType.Body, color = Tv.Ink2, modifier = Modifier.widthIn(max = 460.dp))
+                            Text("Results show up here as you type. Search by channel name or number, or the name of a show. Press and hold a channel to add it to your favorites.", style = TvType.Body, color = Tv.Ink2, modifier = Modifier.widthIn(max = 460.dp))
                         }
                     }
                     if (favs.isNotEmpty()) {
-                        item(key = "favorites") { Shelf("Your favorite channels", 8.dp) { items(favs, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, true, { onPlayChannel(ch) }) } } }
+                        item(key = "favorites") { Shelf("Your favorite channels", 8.dp) { items(favs, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
                     }
                 } else if (matchChannels.isEmpty() && matchShows.isEmpty() && matchVod.isEmpty()) {
                     item(key = "status") {
@@ -203,14 +213,14 @@ fun SearchScreen(
                     }
                 } else {
                     if (matchChannels.isNotEmpty()) {
-                        item(key = "channels") { Shelf("Channels", 8.dp) { items(matchChannels, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }) } } }
+                        item(key = "channels") { Shelf("Channels", 8.dp) { items(matchChannels, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
                     }
                     if (matchShows.isNotEmpty()) {
                         item(key = "shows") {
                             Shelf("Shows", 8.dp) {
                                 items(matchShows, key = { (ch, program) -> showKeyOf(ch, program) }) { (ch, program) ->
                                     val shown = if (isOnNow(program)) program else program.copy(title = "${program.title} · ${formatTime(program.start)}")
-                                    ChannelCard(ch, shown, ch.id in favorites, onClick = {
+                                    ChannelCard(ch, shown, ch.id in favorites, onHold = { holdChannel(ch) }, onClick = {
                                         val action = guideSelection(program.start, program.end, System.currentTimeMillis(), placeholder = false, catchup = ch.catchup)
                                         if (action == GuideSelection.Replay) onOpenProgramme(ch, program) else onPlayChannel(ch)
                                     })
