@@ -170,7 +170,7 @@ On a phone, Cable TV opens on **My TVs** instead of live TV. A `cabletv:` link s
 - **Remote**: what is playing, the D-pad and OK, Back, Guide, Info, Last, channel up and down, play/pause, a number pad and your favorites. It works while Cable TV is on the TV screen.
 - **Power and volume**: **Set up power and volume** pairs the phone with the TV's own Android TV remote, using a 6-character code the TV shows. Then power, volume and Home work, the keys work in any app, and **Open Cable TV** starts the app when it is closed.
 - **Settings**: the TV's live TV login, guide link, Jellyfin sign in, channel list and Home Assistant webhook, typed on the phone. The phone asks for the TV's PIN when it has one.
-- **Sync**: copies logins, channel customizations, favorites and the parental lock from one TV to another, with a box for each. The webhook, last channel, recents, resume points and paired phones stay with each TV.
+- **Sync**: copies logins, channel customizations, favorites and the parental lock from one TV to another, with a box for each. The webhook, last channel, recents, resume points and paired phones stay with each TV. This phone can be either end: it sends the logins it watches with, and anything else from the last copy it took from a TV.
 
 The connection is encrypted. Pairing ties the phone and the TV to each other's certificate, so neither talks to anything else in its place, and logins only travel over that paired connection. The protocol is in [docs/companion-protocol.md](docs/companion-protocol.md), and how it was built and checked is in [docs/companion-build-log.md](docs/companion-build-log.md).
 

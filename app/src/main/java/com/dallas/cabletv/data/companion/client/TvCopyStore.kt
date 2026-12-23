@@ -9,8 +9,10 @@ import org.json.JSONObject
 /**
  * A copy of one TV's setup, kept on this phone. [data] is the sync file the TV exported, so it holds
  * logins, the parental PIN record and the lineup's OpenRouter key. It is encrypted for that reason.
+ * [phoneLogins] is only for the phone's own copy: the logins the phone watched with when logins were
+ * last copied to it, so a login changed on the phone since then can be told apart.
  */
-data class TvCopy(val tvId: String, val tvName: String, val savedAtMs: Long, val data: JSONObject)
+data class TvCopy(val tvId: String, val tvName: String, val savedAtMs: Long, val data: JSONObject, val phoneLogins: JSONObject? = null)
 
 /** The phone's saved copies, one per TV. Each copy is stored encrypted on the phone. */
 class TvCopyStore(context: Context) {
@@ -29,7 +31,8 @@ class TvCopyStore(context: Context) {
                 tvId = tvId,
                 tvName = o.optString("tv_name"),
                 savedAtMs = o.optLong("saved_at_ms", 0L),
-                data = o.getJSONObject("data")
+                data = o.getJSONObject("data"),
+                phoneLogins = o.optJSONObject("phone_logins")
             )
         } catch (e: Exception) {
             null
@@ -42,6 +45,7 @@ class TvCopyStore(context: Context) {
             .put("tv_name", copy.tvName)
             .put("saved_at_ms", copy.savedAtMs)
             .put("data", copy.data)
+            .apply { copy.phoneLogins?.let { put("phone_logins", it) } }
             .toString()
         p.edit().putString(keyFor(copy.tvId), text).apply()
     }

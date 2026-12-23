@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
+import com.dallas.cabletv.data.SettingsStore
 import com.dallas.cabletv.data.companion.CompanionIdentity
 import com.dallas.cabletv.data.companion.CompanionProtocol
 import com.dallas.cabletv.data.companion.IdentityRole
@@ -15,6 +16,9 @@ import com.dallas.cabletv.data.companion.client.PHONE_SYNC_ID
 import com.dallas.cabletv.data.companion.client.TvCopy
 import com.dallas.cabletv.data.companion.client.TvCopyStore
 import com.dallas.cabletv.data.companion.client.mergedPhoneCopy
+import com.dallas.cabletv.data.companion.client.newerPhoneLogins
+import com.dallas.cabletv.data.companion.client.phoneLogins
+import com.dallas.cabletv.data.companion.client.phoneSyncFile
 import com.dallas.cabletv.data.companion.client.syncFileWithSections
 import com.dallas.cabletv.data.companion.client.syncSectionKeys
 import com.dallas.cabletv.data.companion.client.PinCancelledException
@@ -53,6 +57,12 @@ sealed interface PairUi {
     data class Failed(override val tvName: String, val message: String) : PairUi
 }
 
+/**
+ * What this phone can copy to a TV. [data] is null when it has nothing. [ownLogins] is true when the
+ * logins are the ones this phone watches with, and [copySavedAtMs] is when its saved copy was made.
+ */
+class PhoneSource(val data: JSONObject?, val ownLogins: Boolean, val copySavedAtMs: Long?)
+
 /** A PIN dialog that is waiting for an answer. Complete [answer] with the PIN, or null to cancel. */
 class PinPrompt(val tvName: String, val wasWrong: Boolean, val answer: CompletableDeferred<String?>)
 
@@ -67,6 +77,9 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
 
     /** This phone's copies of each TV's setup. */
     val copies = TvCopyStore(appContext)
+
+    /** The settings Watch on this phone uses. */
+    private val phoneSettings by lazy { SettingsStore(appContext) }
     private val discovery = TvDiscovery(appContext)
 
     private val _syncReview = MutableStateFlow<SyncPlan?>(null)
@@ -279,17 +292,27 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * Copies [sections] from this phone's saved copy to [to]. Only the parts the copy holds are sent,
-     * and the same review as any other sync applies.
+     * What copying from this phone sends now. Logins changed on the phone since logins were last copied
+     * to it win over the saved copy. Everything else comes from the copy.
+     */
+    fun phoneSource(): PhoneSource {
+        val saved = copies.saved(PHONE_SYNC_ID)
+        val newer = newerPhoneLogins(phoneLogins(phoneSettings.load()), saved?.phoneLogins)
+        return PhoneSource(phoneSyncFile(saved?.data, newer), newer.length() > 0, saved?.savedAtMs)
+    }
+
+    /**
+     * Copies [sections] from this phone to [to]. Only the parts the phone holds are sent, and the same
+     * review as any other sync applies.
      */
     suspend fun syncFromPhone(to: PairedTv, sections: List<String>): List<String> {
         require(sections.isNotEmpty()) { "Choose what to copy." }
-        val saved = copies.saved(PHONE_SYNC_ID)
-            ?: throw IllegalArgumentException("This phone has no copy yet. Copy from a TV to this phone first.")
-        val held = syncSectionKeys(saved.data)
+        val data = phoneSource().data
+            ?: throw IllegalArgumentException("This phone has nothing to copy yet. Copy from a TV to this phone first.")
+        val held = syncSectionKeys(data)
         val chosen = sections.filter { it in held }
-        require(chosen.isNotEmpty()) { "This phone's copy has none of the parts you chose." }
-        return startSync(syncFileWithSections(saved.data, chosen), to, chosen, "Copy from this phone to ${to.name}")
+        require(chosen.isNotEmpty()) { "This phone has none of the parts you chose." }
+        return startSync(syncFileWithSections(data, chosen), to, chosen, "Copy from this phone to ${to.name}")
     }
 
     /**
@@ -299,8 +322,9 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
     suspend fun syncToPhone(from: PairedTv, sections: List<String>): List<String> {
         require(sections.isNotEmpty()) { "Choose what to copy." }
         val exported = withTv(from) { runner().exportFrom(from, it, sections) }
-        val old = copies.saved(PHONE_SYNC_ID)?.data
-        copies.save(TvCopy(PHONE_SYNC_ID, "This phone", System.currentTimeMillis(), mergedPhoneCopy(old, exported)))
+        val old = copies.saved(PHONE_SYNC_ID)
+        val seen = if (CompanionProtocol.Sections.LOGINS in sections) phoneLogins(phoneSettings.load()) else old?.phoneLogins
+        copies.save(TvCopy(PHONE_SYNC_ID, "This phone", System.currentTimeMillis(), mergedPhoneCopy(old?.data, exported), seen))
         return listOf("Copy saved on this phone.")
     }
 
