@@ -59,7 +59,7 @@ android {
             }
         }
         // The release build, but profileable: simpleperf can record it from the shell. Not debuggable, and CI
-        // uploads it only as a build artifact, never as a release, so the in-app updater does not offer it.
+        // builds it only when asked, as a build artifact and never as a release, so the in-app updater does not offer it.
         create("profiling") {
             initWith(getByName("release"))
             isProfileable = true
