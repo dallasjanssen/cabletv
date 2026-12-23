@@ -75,7 +75,7 @@ fun Shelf(title: String, side: Dp, state: LazyListState, modifier: Modifier = Mo
 
 /** A live channel: its logo, number and how far through the current show it is, with the show below. */
 @Composable
-fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
     // Ticks so the progress line moves while the card stays on screen.
     val clock = rememberNow()
@@ -84,7 +84,8 @@ fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -
             onClick = onClick,
             modifier = Modifier.size(168.dp, 94.dp),
             look = FocusLook.Ring,
-            onFocus = { focused = it }
+            onFocus = { focused = it },
+            onHold = onHold
         ) {
             ChannelLogo(ch, Modifier.fillMaxSize())
             Text(

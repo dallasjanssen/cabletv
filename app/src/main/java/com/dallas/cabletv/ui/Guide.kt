@@ -1385,7 +1385,7 @@ fun CategoryPanel(
     }
 }
 
-private fun isOkKey(code: Int) =
+internal fun isOkKey(code: Int) =
     code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
 
 /** Opens with OK on a channel name: watch it, or add or remove it from favorites. */
