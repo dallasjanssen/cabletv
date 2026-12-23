@@ -16,6 +16,17 @@ const val PHONE_SYNC_ID = "this-phone"
 
 private const val THIS_PHONE = "This phone"
 
+/**
+ * Where the other end of a sync goes when [picked] is chosen for one end. [other] stays unless it is
+ * the same place. Then the two swap: it takes [previous], what this end had before. When [usable]
+ * says that cannot work, it takes the first of [places] that can, and [previous] if none can.
+ */
+fun otherSyncEnd(picked: String, previous: String?, other: String?, places: List<String>, usable: (String) -> Boolean = { true }): String? {
+    if (picked != other) return other
+    if (previous != null && previous != picked && usable(previous)) return previous
+    return places.firstOrNull { it != picked && usable(it) } ?: previous
+}
+
 /** The section keys present in a sync file, in the order the file holds them. */
 fun syncSectionKeys(data: JSONObject): List<String> =
     data.optJSONObject("sections")?.keys()?.asSequence()?.toList().orEmpty()

@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.data.companion.client.PHONE_SYNC_ID
 import com.dallas.cabletv.data.companion.client.PairedTv
 import com.dallas.cabletv.data.companion.client.SyncChoice
+import com.dallas.cabletv.data.companion.client.otherSyncEnd
 import com.dallas.cabletv.ui.Tv
 import com.dallas.cabletv.ui.TvType
 import java.text.SimpleDateFormat
@@ -88,6 +89,19 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
         (fromPhone || from != null) && (toPhone || to != null) &&
         (!fromPhone || phone.data != null) && picks.isNotEmpty() && !busy
 
+    // Picking the place the other list has swaps the two, so every place can be tapped.
+    val places = tvs.map { it.id } + PHONE_SYNC_ID
+    fun pickFrom(id: String) {
+        toId = otherSyncEnd(id, previous = fromId, other = toId, places = places)
+        fromId = id
+        outcome = null
+    }
+    fun pickTo(id: String) {
+        fromId = otherSyncEnd(id, previous = toId, other = fromId, places = places) { it != PHONE_SYNC_ID || phone.data != null }
+        toId = id
+        outcome = null
+    }
+
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             QuietButton("Back", onClick = onBack)
@@ -107,19 +121,19 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
                 title = "Copy from",
                 tvs = tvs,
                 selected = fromId,
-                other = toId,
                 phoneNote = fromPhoneNote,
                 phoneEnabled = phone.data != null,
-                onSelect = { fromId = it; outcome = null }
+                enabled = !busy,
+                onSelect = { pickFrom(it) }
             )
             EndpointChoice(
                 title = "Copy to",
                 tvs = tvs,
                 selected = toId,
-                other = fromId,
                 phoneNote = toPhoneNote,
                 phoneEnabled = true,
-                onSelect = { toId = it; outcome = null }
+                enabled = !busy,
+                onSelect = { pickTo(it) }
             )
 
             SectionCard("What to copy") {
@@ -198,17 +212,16 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
 }
 
 /**
- * The places to pick from: each paired TV, then this phone. The place chosen in the other list
- * cannot be picked here. [phoneEnabled] is false when the phone has nothing to send.
+ * The places to pick from: each paired TV, then this phone. [phoneEnabled] is false when the phone has nothing to send.
  */
 @Composable
 private fun EndpointChoice(
     title: String,
     tvs: List<PairedTv>,
     selected: String?,
-    other: String?,
     phoneNote: String,
     phoneEnabled: Boolean,
+    enabled: Boolean,
     onSelect: (String) -> Unit
 ) {
     SectionCard(title) {
@@ -217,7 +230,7 @@ private fun EndpointChoice(
                 name = tv.name,
                 note = null,
                 selected = tv.id == selected,
-                blocked = tv.id == other,
+                blocked = !enabled,
                 onClick = { onSelect(tv.id) }
             )
         }
@@ -225,7 +238,7 @@ private fun EndpointChoice(
             name = "This phone",
             note = phoneNote,
             selected = selected == PHONE_SYNC_ID,
-            blocked = !phoneEnabled || other == PHONE_SYNC_ID,
+            blocked = !enabled || !phoneEnabled,
             onClick = { onSelect(PHONE_SYNC_ID) }
         )
     }

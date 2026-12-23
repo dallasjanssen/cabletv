@@ -185,4 +185,18 @@ class PhoneSyncTest {
         val seen = JSONObject(rememberedSections(null, own, listOf("channels", "lock", "lineup")).toString())
         assertEquals(0, newerPhoneSections(phoneSections(phone), seen).length())
     }
+
+    @Test
+    fun pickingTheOtherEndsPlaceSwapsThem() {
+        val places = listOf("tv1", "tv2", PHONE_SYNC_ID)
+        assertEquals("tv1", otherSyncEnd(PHONE_SYNC_ID, previous = "tv1", other = PHONE_SYNC_ID, places = places))
+        assertEquals("the other end stays when it differs", "tv2", otherSyncEnd("tv1", previous = PHONE_SYNC_ID, other = "tv2", places = places))
+    }
+
+    @Test
+    fun aPhoneWithNothingToSendIsPassedOverWhenAnotherTvCanSend() {
+        val notPhone = { id: String -> id != PHONE_SYNC_ID }
+        assertEquals("tv2", otherSyncEnd("tv1", PHONE_SYNC_ID, "tv1", listOf("tv1", "tv2", PHONE_SYNC_ID), notPhone))
+        assertEquals("with one TV the ends still differ", PHONE_SYNC_ID, otherSyncEnd("tv1", PHONE_SYNC_ID, "tv1", listOf("tv1", PHONE_SYNC_ID), notPhone))
+    }
 }

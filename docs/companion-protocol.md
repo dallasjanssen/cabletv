@@ -353,7 +353,8 @@ before anything is sent (`BAD_CODE`).
   messages shown after saving. Ask for the PIN when `pin_set`, and keep it in memory for that TV
   until the app closes.
 - **Sync**: pick where to copy from and where to copy to. Each list offers every paired TV and
-  **This phone**. The phone can be either end, but not both. Tick Logins, Channel customizations,
+  **This phone**. The phone can be either end, but not both. Picking
+  the place the other list has swaps the two. Tick Logins, Channel customizations,
   Favorites, Parental lock and Channel lineup, then Copy. Show what the target answered. This phone
   shows when its copy was saved and which parts of its own setup will be sent. It cannot be
   copied from until it has something set up or a copy.
