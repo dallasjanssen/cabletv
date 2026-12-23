@@ -69,5 +69,22 @@ object TvIcons {
     val Plus = outline("plus", "M12 5v14M5 12h14")
     val Back = outline("back", "M15 6l-6 6 6 6")
     val Settings = outline("settings", "M4 7h9M19 7h1M4 17h1M11 17h9", "M19 7a3 3 0 1 1-6 0a3 3 0 1 1 6 0z", "M11 17a3 3 0 1 1-6 0a3 3 0 1 1 6 0z")
+    val ChevronUp = outline("chevronUp", "M6 15l6-6 6 6")
+    val Close = outline("close", "M6 6l12 12M18 6L6 18")
+    val More = filled(
+        "more",
+        "M7 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z",
+        "M14 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z",
+        "M21 12a2 2 0 1 1-4 0a2 2 0 1 1 4 0z"
+    )
+    val Record = filled("record", "M19 12a7 7 0 1 1-14 0a7 7 0 1 1 14 0z")
+    val Sleep = outline("sleep", "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z")
+    val Grid = outline("grid", "M4 4h7v7H4zM13.5 4h7v7h-7zM4 13.5h7v7H4zM13.5 13.5h7v7h-7z")
+    val SmallWindow = outline("smallWindow", "M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z", "M12.5 12h5v3.5h-5z")
+    val Expand = outline("expand", "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5")
+    val Shrink = outline("shrink", "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5")
+    /** Turning arrows with room in the middle for the number of seconds. */
+    val SkipBack = outline("skipBack", "M12 5a8 8 0 1 1-8 8", "M15 1.5L11.5 5l3.5 3.5")
+    val SkipForward = outline("skipForward", "M12 5a8 8 0 1 0 8 8", "M9 1.5L12.5 5L9 8.5")
     val Home = outline("home", "M3.5 11L12 4l8.5 7", "M5.5 9.5V20h13V9.5", "M10 20v-5.5h4V20")
 }

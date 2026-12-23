@@ -5,8 +5,11 @@ import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -19,7 +22,9 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -209,6 +214,9 @@ private fun initialPicks(
  * highlight. OK or Back returns to the highlighted channel full screen.
  * [isLocked] is true for a channel that needs the PIN. [resolve] finds the playable address of a
  * channel whose stream is not a web address, such as a Stalker portal channel.
+ *
+ * On a phone a tap picks the picture for sound, and the bar above changes its channel. [guide],
+ * [favorites] and [recents] fill the channel list there.
  */
 @Composable
 fun MultiViewScreen(
@@ -217,7 +225,10 @@ fun MultiViewScreen(
     onExit: (LiveChannel) -> Unit,
     isLocked: (LiveChannel) -> Boolean = { false },
     resolve: suspend (LiveChannel) -> String? = { it.streamUrl },
-    onClose: () -> Unit = {}
+    onClose: () -> Unit = {},
+    guide: GuideData? = null,
+    favorites: Set<String> = emptySet(),
+    recents: List<String> = emptyList()
 ) {
     val context = LocalContext.current
     val slots = remember {
@@ -316,6 +327,28 @@ fun MultiViewScreen(
         4 -> "Four channels"
         else -> "Two channels"
     }
+    if (LocalTouch.current) {
+        TouchMultiView(
+            heading = heading,
+            channels = channels,
+            picks = picks,
+            focused = focused,
+            tiles = tiles,
+            notes = notes,
+            guide = guide,
+            favorites = favorites,
+            recents = recents,
+            onFocus = { focused = it },
+            onStep = { move(it) },
+            onPick = { i -> picks = picks.toMutableList().also { it[focused] = i } },
+            onWatch = onExit,
+            onBack = {
+                val ch = shown.getOrNull(focused) ?: shown.firstOrNull { it != null }
+                if (ch != null) onExit(ch) else onClose()
+            }
+        )
+        return
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -389,37 +422,7 @@ private fun RowScope.MultiTile(
                 .clip(RoundedCornerShape(12.dp))
                 .background(Tv.Surface)
         ) {
-            if (ch != null) {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            player = tile.exo
-                        }
-                    },
-                    onRelease = { it.player = null },
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            if (tile.coverBlack) {
-                Box(Modifier.fillMaxSize().background(Color.Black))
-            }
-            val status = when {
-                ch == null -> null
-                note != null -> note
-                tile.limited -> "Too many streams for this provider"
-                tile.failed -> "This channel did not start. A one-stream login refuses another picture."
-                tile.buffering -> "Loading"
-                else -> null
-            }
-            if (status != null) {
-                Text(
-                    status,
-                    style = TvType.SmallStrong,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.Center).padding(16.dp)
-                )
-            }
+            TilePicture(ch, tile, note)
             Text(
                 ch?.name ?: "",
                 style = TvType.CaptionStrong,
@@ -433,5 +436,181 @@ private fun RowScope.MultiTile(
             modifier = Modifier.focusRequester(requesters[index]).fillMaxWidth(),
             onFocus = { if (it) onFocus(index) }
         )
+    }
+}
+
+/** The picture itself, and a line in its place while it loads or when it cannot play. */
+@Composable
+private fun BoxScope.TilePicture(ch: LiveChannel?, tile: Tile, note: String?) {
+    if (ch != null) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    useController = false
+                    player = tile.exo
+                }
+            },
+            onRelease = { it.player = null },
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+    if (tile.coverBlack) {
+        Box(Modifier.fillMaxSize().background(Color.Black))
+    }
+    val status = when {
+        ch == null -> null
+        note != null -> note
+        tile.limited -> "Too many streams for this provider"
+        tile.failed -> "This channel did not start. A one-stream login refuses another picture."
+        tile.buffering -> "Loading"
+        else -> null
+    }
+    if (status != null) {
+        Text(
+            status,
+            style = TvType.SmallStrong,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.align(Alignment.Center).padding(16.dp)
+        )
+    }
+}
+
+/**
+ * Several channels on a phone: under each other when it is upright, side by side when it is sideways.
+ * The bar at the top belongs to the picture with the sound.
+ */
+@Composable
+private fun TouchMultiView(
+    heading: String,
+    channels: List<LiveChannel>,
+    picks: List<Int>,
+    focused: Int,
+    tiles: List<Tile>,
+    notes: List<String?>,
+    guide: GuideData?,
+    favorites: Set<String>,
+    recents: List<String>,
+    onFocus: (Int) -> Unit,
+    onStep: (Int) -> Unit,
+    onPick: (Int) -> Unit,
+    onWatch: (LiveChannel) -> Unit,
+    onBack: () -> Unit
+) {
+    val turn = rememberScreenTurn()
+    var listOpen by remember { mutableStateOf(false) }
+    var group by remember { mutableStateOf(GROUP_ALL) }
+    val active = channels.getOrNull(picks.getOrElse(focused) { -1 })
+
+    @Composable
+    fun ChannelControls(modifier: Modifier) {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            TouchIconButton(TvIcons.ChevronDown, "Channel down", { onStep(-1) })
+            Row(
+                Modifier
+                    .weight(1f)
+                    .heightIn(min = TouchTarget)
+                    .clip(RoundedCornerShape(24.dp))
+                    .background(Tv.Glass)
+                    .clickable(role = Role.Button, onClickLabel = "Choose a channel") { listOpen = true }
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(TvIcons.List, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    active?.let { "${it.number}  ${it.name}" } ?: "Choose a channel",
+                    style = TvType.BodyStrong,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            TouchIconButton(TvIcons.ChevronUp, "Channel up", { onStep(1) })
+        }
+    }
+
+    @Composable
+    fun Picture(i: Int, modifier: Modifier) {
+        val ch = channels.getOrNull(picks.getOrElse(i) { -1 })
+        val on = i == focused
+        val shape = RoundedCornerShape(10.dp)
+        Box(modifier.clip(shape).background(Tv.Surface).border(2.dp, if (on) Tv.Accent else Color.Transparent, shape)) {
+            TilePicture(ch, tiles[i], notes.getOrNull(i))
+            Box(
+                Modifier.fillMaxSize().clickable(role = Role.Button, onClickLabel = "Play this sound") {
+                    // An empty place has nothing to hear, so a tap there goes straight to the list.
+                    onFocus(i)
+                    if (ch == null) listOpen = true
+                }
+            )
+            Text(
+                when {
+                    ch == null -> "Tap to add a channel"
+                    on -> "${ch.name}, sound on"
+                    else -> ch.name
+                },
+                style = TvType.CaptionStrong,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(Color(0x99000000))
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            )
+            if (ch != null) {
+                TouchIconButton(
+                    TvIcons.Expand,
+                    "Watch ${ch.name} full screen",
+                    { onWatch(ch) },
+                    Modifier.align(Alignment.TopEnd).padding(4.dp),
+                    iconSize = 20.dp,
+                    color = Color(0x73000000)
+                )
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Tv.Bg)) {
+        Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                TouchIconButton(TvIcons.Back, "Back", onBack)
+                if (turn.sideways) {
+                    ChannelControls(Modifier.weight(1f).padding(horizontal = 12.dp))
+                } else {
+                    Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
+                        Text(heading, style = TvType.Section, maxLines = 1)
+                        Text("Tap a picture to hear it", style = TvType.Small, color = Tv.Ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                TouchIconButton(TvIcons.Phone, if (turn.sideways) "Turn upright" else "Turn sideways", turn.turn)
+            }
+            if (!turn.sideways) ChannelControls(Modifier.fillMaxWidth())
+            tiles.indices.chunked(if (turn.sideways) 2 else 1).forEach { row ->
+                Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { i -> key(i) { Picture(i, Modifier.weight(1f).fillMaxHeight()) } }
+                }
+            }
+        }
+        if (listOpen) {
+            BackHandler { listOpen = false }
+            Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { listOpen = false }))
+            TouchChannelList(
+                channels = channels,
+                currentIndex = picks.getOrElse(focused) { -1 },
+                favorites = favorites,
+                recents = recents,
+                guide = guide,
+                group = group,
+                onGroupChange = { group = it },
+                pinnedGroups = emptySet(),
+                onTogglePin = {},
+                onPick = {
+                    listOpen = false
+                    onPick(it)
+                },
+                onClose = { listOpen = false }
+            )
+        }
     }
 }

@@ -76,6 +76,8 @@ import com.dallas.cabletv.data.newPlayer
 import com.dallas.cabletv.data.vodNowPlaying
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -695,9 +697,10 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
  * subtitles and picture size. Playback starts where it stopped last time, saves its place,
  * reports to Jellyfin, and plays the next episode by itself when that list is already loaded
  * and the viewer did not stop this one. One instance plays one title.
+ * On a phone the controls are the ones in TouchPlayer.kt, and one Back leaves.
  */
 @Composable
-private fun VodPlayer(
+internal fun VodPlayer(
     item: VodItem,
     startOver: Boolean,
     store: UserStateStore,
@@ -719,6 +722,17 @@ private fun VodPlayer(
     var playingNow by remember { mutableStateOf(true) }
     // Playing or paused as the viewer chose, which stays steady while the stream buffers.
     var wantsPlay by remember { mutableStateOf(true) }
+    val touch = LocalTouch.current
+    val turn = if (touch) rememberScreenTurn() else null
+    var loading by remember { mutableStateOf(true) }
+    var ended by remember { mutableStateOf(false) }
+    // The skip a double tap just made, shown on that side of the picture for a moment.
+    var tapped by remember { mutableLongStateOf(0L) }
+    var tapTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tapTick) {
+        delay(700)
+        tapped = 0L
+    }
     var visible by remember { mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -764,6 +778,16 @@ private fun VodPlayer(
         scrubTarget = null
     }
 
+    // A finger on the seek bar moves faster than thumbnails load, so only the latest place is fetched next.
+    if (touch) {
+        LaunchedEffect(previews) {
+            val source = previews ?: return@LaunchedEffect
+            snapshotFlow { scrubTarget }.filterNotNull().conflate().collect { at ->
+                scrubImage = withContext(Dispatchers.IO) { source.thumbnail(at) }?.asImageBitmap()
+            }
+        }
+    }
+
     fun savePosition() {
         val d = player.duration
         if (d > 0) store.saveResume(item.copy(runtimeMinutes = (d / 60_000L).toInt()), player.currentPosition, d)
@@ -784,6 +808,8 @@ private fun VodPlayer(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                loading = playbackState == Player.STATE_BUFFERING
+                ended = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_ENDED) {
                     val next = latestNext
                     if (next != null && !viewerStopped.value) {
@@ -920,13 +946,15 @@ private fun VodPlayer(
     val segmentNow = if (pendingNext == null) activeSegment(segments, position) else null
     val segmentKey = segmentNow?.let { it.kind to it.startMs }
     LaunchedEffect(segmentKey) {
-        if (segmentKey != null) {
+        // On a phone the skip button shows by itself, so the controls need not cover the picture.
+        if (segmentKey != null && !touch) {
             controls = true
             lastKey = System.currentTimeMillis()
         }
     }
-    LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey) {
-        if (controls && playingNow && !tracks && segmentKey == null) {
+    // On a phone they also stay while the title loads, so the screen is never empty.
+    LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey, touch && loading) {
+        if (controls && playingNow && !tracks && (if (touch) !loading else segmentKey == null)) {
             delay(5000)
             controls = false
         }
@@ -990,7 +1018,8 @@ private fun VodPlayer(
         // While the next episode counts down, the one that ended stays ended.
         if (pendingNext != null) return
         lastKey = System.currentTimeMillis()
-        if (player.isPlaying) {
+        // The phone's button shows Pause while the title is still loading, so it pauses then too.
+        if (if (touch) wantsPlay && !ended else player.isPlaying) {
             viewerStopped.value = true
             player.pause()
         } else {
@@ -998,7 +1027,7 @@ private fun VodPlayer(
         }
     }
 
-    BackHandler(enabled = !tracks && controls && pendingNext == null) { controls = false }
+    BackHandler(enabled = !tracks && controls && pendingNext == null) { if (touch) onExit() else controls = false }
     BackHandler(enabled = !tracks && !controls && pendingNext == null) { onExit() }
     // During the countdown, Back leaves the player.
     BackHandler(enabled = pendingNext != null) { onExit() }
@@ -1064,20 +1093,75 @@ private fun VodPlayer(
         )
 
         // Touch: a tap on the picture shows or hides the controls. Taps on a button go to the button.
+        val showOrHide = {
+            if (!tracks && pendingNext == null) {
+                controls = !controls
+                lastKey = System.currentTimeMillis()
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = {
-                        if (!tracks && pendingNext == null) {
-                            controls = !controls
-                            lastKey = System.currentTimeMillis()
-                        }
-                    })
-                }
+                .then(
+                    if (touch) {
+                        Modifier.pictureGestures(
+                            onTap = showOrHide,
+                            onDoubleTap = { x, width ->
+                                val by = doubleTapSkip(x, width)
+                                if (by == 0L) {
+                                    showOrHide()
+                                } else if (!tracks && pendingNext == null) {
+                                    skip(by)
+                                    tapped = by
+                                    tapTick++
+                                }
+                            }
+                        )
+                    } else {
+                        Modifier.pointerInput(Unit) { detectTapGestures(onTap = { showOrHide() }) }
+                    }
+                )
         )
 
-        if (controls && !tracks) {
+        if (turn != null && failure == null && pendingNext == null && !tracks) {
+            val skipNow = segmentNow?.let { seg -> (if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits") to { skipSegment(seg) } }
+            if (controls) {
+                val episode = item.type == "Episode"
+                TouchVodControls(
+                    title = cleanDisplayName(item.seriesName ?: item.name),
+                    subtitle = if (episode) listOfNotNull(episodeLabel(item), item.name.takeIf { item.seriesName != null }).joinToString(" · ") else item.year?.toString(),
+                    playing = wantsPlay && !ended,
+                    loading = loading,
+                    position = position,
+                    duration = duration,
+                    image = scrubImage,
+                    turn = turn,
+                    skipSegment = skipNow,
+                    actions = VodTouchActions(
+                        back = onExit,
+                        togglePlay = { togglePause() },
+                        skip = { skip(it) },
+                        scrub = {
+                            lastKey = System.currentTimeMillis()
+                            scrubTarget = it
+                        },
+                        seek = { if (duration > 0L) seekToFraction(it.toFloat() / duration) },
+                        tracks = { tracks = true },
+                        next = nextEpisode?.let { next -> { onPlayNext(next) } }
+                    )
+                )
+            } else if (skipNow != null) {
+                PillButton(skipNow.first, skipNow.second, icon = TvIcons.Next, modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp))
+            }
+            if (tapped != 0L) {
+                TouchStatus(
+                    if (tapped < 0L) "Back 10 seconds" else "Forward 10 seconds",
+                    Modifier.align(if (tapped < 0L) Alignment.CenterStart else Alignment.CenterEnd)
+                )
+            }
+        }
+
+        if (!touch && controls && !tracks) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xC0000000), 0.26f to Color.Transparent, 0.58f to Color.Transparent, 1f to Color(0xD9000000))))
             Column(Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 28.dp, end = 40.dp)) {
                 Text(cleanDisplayName(item.seriesName ?: item.name), style = TvType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1135,6 +1219,10 @@ private fun VodPlayer(
             }
         }
 
+        if (touch && tracks) {
+            // A tap beside the panel closes it.
+            Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { tracks = false }))
+        }
         if (tracks) {
             TrackPanel(
                 player = player,
@@ -1157,6 +1245,7 @@ private fun VodPlayer(
                 Modifier
                     .align(Alignment.Center)
                     .trapFocus()
+                    .then(if (touch) Modifier.padding(horizontal = 16.dp) else Modifier)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xE6101218))
                     .padding(22.dp),
@@ -1186,15 +1275,15 @@ private fun VodPlayer(
                     when (problem) {
                         TitleFailure.FORMAT -> EmptyState(
                             "This title will not play",
-                            "The file may use a format this TV cannot decode. Press Back to return."
+                            if (touch) "The file may use a format this phone cannot play." else "The file may use a format this TV cannot decode. Press Back to return."
                         )
                         TitleFailure.NETWORK -> EmptyState(
                             "This title could not load",
-                            "The server did not answer. Try again picks up where you stopped. Back returns."
+                            if (touch) "The server did not answer. Try again picks up where you stopped." else "The server did not answer. Try again picks up where you stopped. Back returns."
                         )
                         TitleFailure.OTHER -> EmptyState(
                             "This title stopped playing",
-                            "Try again picks up where you stopped. Back returns."
+                            if (touch) "Try again picks up where you stopped." else "Try again picks up where you stopped. Back returns."
                         )
                     }
                     if (problem != TitleFailure.FORMAT) {
@@ -1205,6 +1294,10 @@ private fun VodPlayer(
                             icon = TvIcons.Replay,
                             modifier = Modifier.focusRequester(retry)
                         )
+                    }
+                    if (touch) {
+                        Spacer(Modifier.height(12.dp))
+                        PillButton("Go back", onExit, icon = TvIcons.Back)
                     }
                 }
             }
