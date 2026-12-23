@@ -1242,6 +1242,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         }
         companionHooks.jellyfinSignedIn = { jellyfinSignedIn }
         companionHooks.channels = { channels }
+        companionHooks.favorites = { favorites }
+        companionHooks.setFavorite = { id, on ->
+            userState.setFavorite(id, on)
+            favorites = userState.favorites()
+        }
         companionHooks.refresh = {
             profiles = profileStore.profiles()
             pinSet = store.hasPin()

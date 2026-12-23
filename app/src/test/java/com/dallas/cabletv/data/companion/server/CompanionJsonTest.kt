@@ -76,6 +76,35 @@ class CompanionJsonTest {
     }
 
     @Test
+    fun favoritesSayWhichAreTheActiveProfiles() {
+        val channels = listOf(channel("1", 206, "ESPN"), channel("2", 202, "CNN"))
+        val json = CompanionJson.favoritesJson(CompanionJson.favoriteEntries(channels, setOf("1", "2"), setOf("1")))
+        val active = (0 until json.length()).associate { json.getJSONObject(it).getString("id") to json.getJSONObject(it).getBoolean("active") }
+        assertEquals(mapOf("2" to false, "1" to true), active)
+    }
+
+    @Test
+    fun onlyAChannelInTheListCanBeAddedButAnyIdCanBeRemoved() {
+        fun codeOf(channels: List<com.dallas.cabletv.data.LiveChannel>, id: String, on: Boolean) =
+            (runCatching { CompanionJson.checkFavorite(channels, id, on) }.exceptionOrNull() as CompanionException?)?.code
+        val channels = listOf(channel("1", 206, "ESPN"))
+        assertEquals(null, codeOf(channels, "1", true))
+        assertEquals("invalid", codeOf(channels, "gone", true))
+        assertEquals("busy", codeOf(emptyList(), "1", true))
+        assertEquals(null, codeOf(channels, "gone", false))
+        assertEquals(null, codeOf(emptyList(), "gone", false))
+    }
+
+    @Test
+    fun settingAFavoriteTwiceIsTheSameAsOnce() {
+        val once = com.dallas.cabletv.data.withFavorite(setOf("1"), "2", true)
+        assertEquals(setOf("1", "2"), once)
+        assertEquals(once, com.dallas.cabletv.data.withFavorite(once, "2", true))
+        assertEquals(setOf("1"), com.dallas.cabletv.data.withFavorite(once, "2", false))
+        assertEquals(setOf("1"), com.dallas.cabletv.data.withFavorite(setOf("1"), "2", false))
+    }
+
+    @Test
     fun sameNumberSortsByName() {
         val channels = listOf(channel("2", 10, "beta"), channel("1", 10, "Alpha"))
         assertEquals(listOf("1", "2"), CompanionJson.favoriteEntries(channels, setOf("1", "2")).map { it.id })

@@ -38,6 +38,12 @@ class CompanionHooks {
     /** The channels in the list after hiding, with names as the app shows them. */
     @Volatile var channels: () -> List<LiveChannel> = { notReady() }
 
+    /** The active profile's favorites, as the app shows them. */
+    @Volatile var favorites: () -> Set<String> = { notReady() }
+
+    /** Adds a channel id to the active profile's favorites or removes it, and shows the change at once. */
+    @Volatile var setFavorite: (String, Boolean) -> Unit = { _, _ -> notReady() }
+
     /** Reads profiles, favorites, hidden filters and the PIN again from the stores, after sync changed them. */
     @Volatile var refresh: () -> Unit = { notReady() }
 

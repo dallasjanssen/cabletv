@@ -86,14 +86,15 @@ Every message has a `type`. Requests from the phone also have `id`.
 
 | Phone sends | TV answers | Notes |
 | --- | --- | --- |
-| `hello` `{phone_name, app_build}` | `welcome` `{paired, tv_name, tv_id, app_build, pin_set, protocol}` | Allowed before pairing. `pin_set` only when paired. |
+| `hello` `{phone_name, app_build}` | `welcome` `{paired, tv_name, tv_id, app_build, pin_set, protocol, features}` | Allowed before pairing. `pin_set` only when paired. `features` is described below. |
 | `pair_start` `{phone_name}` | `ok` | Allowed before pairing. Shows the code on the TV. |
 | `pair_finish` `{proof}` | `paired` `{tv_name, tv_id}` or `error` | Allowed before pairing. |
 | `ping` | `pong` | Allowed before pairing. |
 | `get_state` | `state` | See below. |
 | `key` `{key}` | `ok` | `key` is a name from `CompanionProtocol.REMOTE_KEYS`. The TV presses it in the TV app (key down, then key up). |
 | `open` `{link}` | `ok` | A `cabletv:` link, handled exactly like one from Home Assistant. Anything else is `bad_request`. |
-| `get_favorites` | `favorites` `{favorites: [{id, name, number, logo}]}` | The favorites of every profile on the TV that are in the channel list, sorted by number. `number` is 0 and `logo` is left out when unknown. |
+| `get_favorites` | `favorites` `{favorites: [{id, name, number, logo, active}]}` | The favorites of every profile on the TV that are in the channel list, sorted by number. `number` is 0 and `logo` is left out when unknown. `active` is true when the profile active on the TV has it. |
+| `set_favorite` `{channel_id, favorite}` | `favorites`, the same as `get_favorites`, or `error` | No PIN. Adds or removes a favorite of the active profile. See Favorites. |
 | `get_settings` `{pin?}` | `settings` `{settings}` | PIN rules apply. |
 | `put_settings` `{pin?, settings}` | `saved` `{messages, settings}` or `error` | PIN rules apply. |
 | `export_sync` `{pin?, sections}` | `sync_data` `{data}` | PIN rules apply. |
@@ -112,6 +113,12 @@ Every message has a `type`. Requests from the phone also have `id`.
 Every message except `hello`, `pair_start`, `pair_finish` and `ping` answers `not_paired` until the
 phone has paired.
 
+`features` in `welcome` lists what the TV can do beyond the first version of the protocol, by the
+names in `CompanionProtocol.Features`: `set_favorite`. A TV from before the list existed leaves it
+out, and the phone reads that as an empty list. The phone checks it before it offers something,
+because an older TV answers a request it does not know with `bad_request`. An addition that older
+phones can ignore gets a name here, and `protocol` stays as it is.
+
 ### What is playing
 
 The TV sends `state` in answer to `get_state`, and on its own to every paired connection whenever
@@ -126,6 +133,26 @@ the screen or what is playing changes, at most once a second.
 `screen` is one of `live`, `home`, `guide`, `on_demand`, `search`, `settings`, `welcome`, `multi`.
 The other fields are the same as the Home Assistant now playing message (`nowPlayingJson`), without
 `event` and `device`, so the two can never drift apart.
+
+### Favorites
+
+`set_favorite` says what should be so, not that it should change: `favorite` is `true` or `false`,
+and sending the same one twice does nothing more. The channel is in `channel_id`, because `id` is the
+number of the request.
+
+- It changes only the favorites of the profile active on the TV. `get_favorites` lists the favorites
+  of every profile, so a channel that another profile also has stays in the list after it is
+  removed, with `active` false. A star on the phone shows `active`. An older TV leaves `active` out,
+  and the phone then treats every entry as a favorite.
+- Only a channel in the TV's list can be added. An unknown or hidden one answers `invalid`, and
+  `busy` while the TV has no channels loaded. Any id can be removed, so a favorite whose channel is
+  gone can be cleared.
+- It needs no PIN, for a locked channel either. Playing that channel still asks for the PIN on the
+  TV screen.
+- The TV shows the change at once, as if it was made there.
+- `grid` and `results` do not say which channels are favorites. The phone matches their `id`
+  against the favorites list, so there is only one answer to keep up to date. The TV does not
+  announce changes made on the TV, so the phone reads the list again when it needs a fresh one.
 
 ### Settings
 
@@ -260,8 +287,8 @@ Both requests need the PIN when the TV has one, because the log shows what was w
 
 When the TV has a parental PIN, `get_settings`, `put_settings`, `export_sync` and `import_sync`
 need `pin`. Without it the TV answers `pin_required`; a wrong one answers `wrong_pin`. Five wrong
-PINs in a row answer `pin_wait` for 30 seconds. The remote, channel links, `state` and favorites
-never need the PIN: a locked channel still asks for it on the TV screen, as it always does.
+PINs in a row answer `pin_wait` for 30 seconds. The remote, channel links, `state` and favorites,
+including changing them, never need the PIN: a locked channel still asks for it on the TV screen, as it always does.
 
 ### Errors
 
