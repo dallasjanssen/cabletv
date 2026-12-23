@@ -264,7 +264,9 @@ movie or show the way choosing it in On Demand does.
   Page through a long category with `offset` and `limit` (up to 60 per page).
 - The programmes come from the same guide data the TV's grid draws, so the two cannot disagree.
 - `results` answers `channels` (guide channels) and `titles`: each `{id, source, media_type, name,
-  year?, locked}`.
+  year?, locked, image?}`. `image` is the poster's address. It is left out for a locked title, for a
+  title without one, and when the address holds a login. A Jellyfin token is taken off it. An older TV
+  never sends it.
 - `library` answers `items` (titles, sorted by name) and `total`. Ask for the next page with
   `offset`.
 - `locked` is set when the TV's lock would ask for the PIN. The browse messages never need the PIN,
@@ -364,21 +366,36 @@ before anything is sent (`BAD_CODE`).
 
 ## Phone app behaviour
 
-- On a phone, the app opens on **My TVs**, unless it was opened by a `cabletv:` link, which still
-  goes straight to the TV app as before. **Watch on this phone** opens the existing app.
-- **My TVs** lists paired TVs, marking which are on the network now, and TVs found on the network
-  that are not paired yet. Tapping an unpaired one pairs it. A paired one opens its screen.
-- A TV's screen has **Remote** and **Settings**. A **Sync** screen sits beside My TVs, because it
-  involves a TV and another place to copy to or from.
-- **Remote**: what is playing at the top. Power, volume and Home need the Android TV remote, offered
-  as "Set up power and volume" until it is paired. The D-pad, OK, Back, Guide, Info, Last, channel
-  up and down, play/pause and the number pad go through the Android TV remote when it is
-  connected, because that works in every app, and through the companion connection otherwise.
-  Favorites are a list, and tapping one opens `cabletv://channel?id=<id>`. When Cable TV is closed
-  but the Android TV remote is paired, an **Open Cable TV** button launches `cabletv://live`.
-- **Settings**: the sections from `get_settings`, with save buttons per section and the TV's
-  messages shown after saving. Ask for the PIN when `pin_set`, and keep it in memory for that TV
-  until the app closes.
+- On a phone, the app opens on the last TV opened, while it is still paired, and on **My TVs**
+  otherwise. Back goes to My TVs, and nothing jumps back into the TV during the same run. A
+  `cabletv:` link still goes straight to the TV app as before.
+- **My TVs** has **Watch on this phone** at the top, which opens the existing app, then a card for each
+  paired TV, marking which are on the network now, and the TVs found on the network that are not
+  paired yet. Tapping an unpaired one pairs it. A paired one opens its screen. Remove is in a card's
+  menu and asks first. **Sync** and **Add by address** are at the bottom. Sync needs one paired TV.
+- A TV's screen has five pages in a bar: **Remote**, **Guide**, **Search**, **Library** and **More**.
+  The bar is along the bottom, or down the side on a phone held sideways. Each page keeps its scroll
+  place and typing while another is open. Messages show for a moment and go away.
+- **Remote**: what is playing, favorites in a row with **See all**, then the keys, all on one screen.
+  Power, volume and Home need the Android TV remote, offered as **Set up** in their place until it is
+  paired. The arrows, OK, Back, Guide, Info, Last, channel up and down, play/pause and the numbers
+  (behind **123**) go through the Android TV remote when it is connected, because that works in every
+  app, and through the companion connection otherwise. Holding an arrow, volume or channel key repeats
+  it after 400 ms and then every 120 ms. Tapping a favorite opens `cabletv://channel?id=<id>`. When
+  something cannot work, one line says why, with a button that fixes it: **Open Cable TV** launches
+  `cabletv://live`. The phone's volume buttons change the TV's volume while this page is open and the
+  Android TV remote is connected.
+- **Guide**: the grid from `get_grid`. Scrolling right or down asks for the next hours, up to a day, or
+  the next channels. Now, Tonight and Tomorrow jump. Tapping a channel's name tunes the TV, and
+  holding it adds or removes the favorite. Tapping a programme shows its details.
+- **Search**: sends `search` when typing pauses for 350 ms, from two letters. A reply to older words is
+  dropped. Channels have a star that adds or removes the favorite.
+- **Library**: movies or shows from `get_library`, loading more near the bottom. Posters when the TV
+  sends `image`, and plain rows when it does not.
+- **More**: a list of settings, each on its own page, with save buttons and the TV's messages shown
+  after saving. Ask for the PIN when `pin_set` and a page needs it, and keep it in memory for that TV
+  until the app closes. Typing that is not saved survives a reload of the settings. The debug log is
+  the last page.
 - **Sync**: pick where to copy from and where to copy to. Each list offers every paired TV and
   **This phone**. The phone can be either end, but not both. Picking
   the place the other list has swaps the two. Tick Logins, Channel customizations,

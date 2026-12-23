@@ -103,10 +103,7 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            QuietButton("Back", onClick = onBack)
-            Text("Sync", style = TvType.Headline, color = Tv.Ink)
-        }
+        BackBar("Sync", onBack)
         Column(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)

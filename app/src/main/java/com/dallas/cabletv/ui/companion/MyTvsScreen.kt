@@ -3,19 +3,29 @@ package com.dallas.cabletv.ui.companion
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,17 +34,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.data.companion.client.DiscoveredTv
 import com.dallas.cabletv.data.companion.client.PairedTv
 import com.dallas.cabletv.ui.Tv
+import com.dallas.cabletv.ui.TvIcons
 import com.dallas.cabletv.ui.TvType
 
 /**
- * My TVs: the TVs this phone has paired with and which are on the network now, the TVs found
- * that are not paired yet, and the way to add one by address, sync two TVs, or watch on this phone.
- * Discovery runs while this screen is showing.
+ * My TVs: watching on this phone, the TVs it has paired with and which are on the network now, the TVs
+ * found that are not paired yet, and, more quietly, syncing and adding a TV by address. Discovery runs
+ * while this screen is showing.
  */
 @Composable
 fun MyTvsScreen(
@@ -56,74 +73,69 @@ fun MyTvsScreen(
     var adding by remember { mutableStateOf(false) }
     var removing by remember { mutableStateOf<PairedTv?>(null) }
 
-    LazyColumn(
-        Modifier.fillMaxSize(),
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        item {
-            Text("My TVs", style = TvType.Hero, color = Tv.Ink)
-            Spacer(Modifier.height(2.dp))
-            Text("Control the TVs you have paired with this phone.", style = TvType.Body, color = Tv.Ink2)
-        }
-        if (notice != null) {
-            item {
-                SectionCard(null) {
-                    Text(notice.orEmpty(), style = TvType.Body, color = Tv.Ink)
-                    QuietButton("Dismiss", onClick = { model.clearNotice() })
+    Box(Modifier.fillMaxSize()) {
+        // One column on an upright phone, two when it is held sideways.
+        LazyVerticalGrid(
+            GridCells.Adaptive(320.dp),
+            Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            wide { Text("My TVs", style = TvType.Hero, color = Tv.Ink) }
+            wide { WatchHere(onWatchOnPhone) }
+            if (paired.isEmpty()) {
+                wide {
+                    SectionCard("No TVs yet") {
+                        Text(
+                            "Open Cable TV on your TV. It will show up below, and you can pair it here.",
+                            style = TvType.Body,
+                            color = Tv.Ink2
+                        )
+                    }
                 }
-            }
-        }
-        if (paired.isEmpty()) {
-            item {
-                SectionCard("No TVs yet") {
-                    Text(
-                        "Open Cable TV on your TV. It will show up below, and you can pair it here.",
-                        style = TvType.Body,
-                        color = Tv.Ink2
+            } else {
+                items(paired, key = { "paired:" + it.id }) { tv ->
+                    PairedTvCard(
+                        tv = tv,
+                        online = tv.id in onlineIds,
+                        onOpen = { onOpenTv(tv.id) },
+                        onRemove = { removing = tv }
                     )
                 }
             }
-        } else {
-            items(paired, key = { it.id }) { tv ->
-                PairedTvRow(
-                    tv = tv,
-                    online = tv.id in onlineIds,
-                    onOpen = { onOpenTv(tv.id) },
-                    onRemove = { removing = tv }
-                )
-            }
-        }
 
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text("Found on your network", style = TvType.Section, color = Tv.Ink)
-        }
-        if (unpaired.isEmpty()) {
-            item {
-                Text(
-                    if (found.isEmpty()) "Looking for TVs with Cable TV open." else "No other TVs found.",
-                    style = TvType.Body,
-                    color = Tv.Ink3
-                )
+            wide {
+                Text("Found on your network", style = TvType.Section, color = Tv.Ink, modifier = Modifier.padding(top = 8.dp))
             }
-        } else {
-            items(unpaired, key = { it.id }) { tv ->
-                FoundTvRow(tv) { model.startPairing(tv.host, tv.port, tv.name, repairId = null) }
-            }
-        }
-
-        item {
-            Spacer(Modifier.height(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                SecondaryButton("Add by address", onClick = { adding = true }, modifier = Modifier.fillMaxWidth())
-                SecondaryButton("Sync", onClick = onSync, modifier = Modifier.fillMaxWidth(), enabled = paired.size >= 2)
-                if (paired.size < 2) {
-                    Text("Sync needs two paired TVs.", style = TvType.Caption, color = Tv.Ink3)
+            if (unpaired.isEmpty()) {
+                wide {
+                    Text(
+                        if (found.isEmpty()) "Looking for TVs with Cable TV open." else "No other TVs found.",
+                        style = TvType.Body,
+                        color = Tv.Ink3
+                    )
                 }
-                SecondaryButton("Watch on this phone", onClick = onWatchOnPhone, modifier = Modifier.fillMaxWidth())
+            } else {
+                items(unpaired, key = { "found:" + it.id }) { tv ->
+                    FoundTvRow(tv) { model.startPairing(tv.host, tv.port, tv.name, repairId = null) }
+                }
+            }
+
+            wide {
+                Column(Modifier.padding(top = 8.dp)) {
+                    QuietRow(
+                        TvIcons.Swap,
+                        "Sync",
+                        if (paired.isEmpty()) "Pair a TV first." else "Copy logins, favorites and more between a TV and this phone, or another TV.",
+                        enabled = paired.isNotEmpty(),
+                        onClick = onSync
+                    )
+                    QuietRow(TvIcons.Plus, "Add by address", "For a TV that does not show up here.", onClick = { adding = true })
+                }
             }
         }
+        BriefNotice(notice, onGone = { model.clearNotice() }, modifier = Modifier.align(Alignment.BottomCenter))
     }
 
     if (adding) {
@@ -152,28 +164,89 @@ fun MyTvsScreen(
     }
 }
 
+/** An item across the full width. */
+private fun LazyGridScope.wide(content: @Composable () -> Unit) = item(span = { GridItemSpan(maxLineSpan) }) { content() }
+
 @Composable
-private fun PairedTvRow(tv: PairedTv, online: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+private fun WatchHere(onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
+            .heightIn(min = 60.dp)
             .clip(RoundedCornerShape(16.dp))
+            .background(Tv.Accent)
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(TvIcons.Play, contentDescription = null, tint = Tv.FocusInk, modifier = Modifier.size(24.dp))
+        Text("Watch on this phone", style = TvType.Title, color = Tv.FocusInk)
+    }
+}
+
+/** A paired TV. Tapping it opens its remote. Remove is in the menu behind the dots, away from that tap. */
+@Composable
+private fun PairedTvCard(tv: PairedTv, online: Boolean, onOpen: () -> Unit, onRemove: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 96.dp)
+            .clip(RoundedCornerShape(20.dp))
             .background(Tv.Surface)
             .clickable(onClick = onOpen)
-            .padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            .padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        OnlineDot(online)
-        Column(Modifier.weight(1f)) {
-            Text(tv.name, style = TvType.Title, color = Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                if (online) "On the network" else "Cable TV is closed or the TV is off",
-                style = TvType.Small,
-                color = if (online) Tv.Ok else Tv.Ink3
-            )
+        Box(Modifier.size(60.dp).clip(RoundedCornerShape(14.dp)).background(Tv.Surface3), contentAlignment = Alignment.Center) {
+            Icon(TvIcons.Tv, contentDescription = null, tint = if (online) Tv.Accent else Tv.Ink3, modifier = Modifier.size(30.dp))
         }
-        QuietButton("Remove", onClick = onRemove)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(tv.name, style = TvType.Title, color = Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OnlineDot(online)
+                Text(
+                    if (online) "On the network" else "Cable TV is closed or the TV is off",
+                    style = TvType.Small,
+                    color = if (online) Tv.Ok else Tv.Ink3
+                )
+            }
+        }
+        Box {
+            IconTap(TvIcons.More, "More for ${tv.name}", onClick = { menu = true }, tint = Tv.Ink2)
+            DropdownMenu(expanded = menu, onDismissRequest = { menu = false }, containerColor = Tv.Surface3) {
+                DropdownMenuItem(
+                    text = { Text("Remove", style = TvType.Body, color = Tv.Ink) },
+                    onClick = {
+                        menu = false
+                        onRemove()
+                    }
+                )
+            }
+        }
+    }
+}
+
+/** A quieter choice at the end of the screen. */
+@Composable
+private fun QuietRow(icon: ImageVector, title: String, note: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .heightIn(min = 56.dp)
+            .padding(horizontal = 4.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = if (enabled) Tv.Ink2 else Tv.Ink3, modifier = Modifier.size(22.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, style = TvType.BodyStrong, color = if (enabled) Tv.Ink else Tv.Ink3)
+            Text(note, style = TvType.Small, color = Tv.Ink3)
+        }
     }
 }
 
@@ -207,7 +280,12 @@ private fun AddByAddressDialog(onAdd: (host: String, port: String) -> String?, o
     var host by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf<String?>(null) }
-    androidx.compose.material3.AlertDialog(
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    fun submit() {
+        problem = onAdd(host, port)
+    }
+    AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = Tv.Surface2,
         titleContentColor = Tv.Ink,
@@ -220,18 +298,27 @@ private fun AddByAddressDialog(onAdd: (host: String, port: String) -> String?, o
                     style = TvType.Body,
                     color = Tv.Ink2
                 )
-                LabeledField("IP address", host, { host = it }, placeholder = "192.168.1.20")
+                LabeledField(
+                    "IP address",
+                    host,
+                    { host = it },
+                    modifier = Modifier.focusRequester(focus),
+                    placeholder = "192.168.1.20",
+                    imeAction = ImeAction.Next
+                )
                 LabeledField(
                     "Port",
                     port,
                     { port = it.filter(Char::isDigit).take(5) },
-                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
-                    placeholder = "8766"
+                    keyboardType = KeyboardType.Number,
+                    placeholder = "8766",
+                    imeAction = ImeAction.Done,
+                    onImeAction = { submit() }
                 )
                 problem?.let { MessageLine(it, error = true) }
             }
         },
-        confirmButton = { QuietButton("Pair", onClick = { problem = onAdd(host, port) }) },
+        confirmButton = { QuietButton("Pair", onClick = { submit() }) },
         dismissButton = { QuietButton("Cancel", onClick = onDismiss) }
     )
 }

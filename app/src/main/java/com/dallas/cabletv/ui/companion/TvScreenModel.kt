@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Settings as the Settings tab sees them. */
+/** Settings as the More page sees them. */
 sealed interface SettingsLoad {
     data object Idle : SettingsLoad
     data object Loading : SettingsLoad
@@ -51,13 +51,13 @@ sealed interface SettingsLoad {
     data class Failed(val message: String) : SettingsLoad
 }
 
-/** What one section's Save button last did. */
 /** The lineup summary last read from the TV, or the reason it could not be read. */
 data class LineupLoad(val summary: LineupSummary? = null, val error: String? = null)
 
+/** What one section's Save button last did. */
 data class SectionResult(val busy: Boolean = false, val messages: List<String> = emptyList(), val error: String? = null)
 
-/** The Debug tab's state: the last log the TV sent, and whether a request is running. */
+/** The Debug log page's state: the last log the TV sent, and whether a request is running. */
 data class DebugLogLoad(val busy: Boolean = false, val log: TvDebugLog? = null, val error: String? = null)
 
 /** A browse tab's state: what the TV last sent, and whether a request is running. */
@@ -79,7 +79,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val initial: PairedTv = app.store.find(tvId) ?: error("Unknown TV")
 
-    private val session = TvSession(initial, app.connector, app.phoneName, app.appBuild, scope)
+    private val session = TvSession(initial, app.connector, app.phoneName, app.appBuild, scope, latest = { tvNow() })
     private val atv = AtvController(scope) { app.store.setAtvPaired(tvId, false) }
 
     val status: StateFlow<SessionStatus> = session.status
@@ -88,8 +88,12 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
 
     private val _message = MutableStateFlow<String?>(null)
 
-    /** The last problem with a key press or a channel, until the next one works. */
+    /** What the last tap did, or why it did not work. The screen shows it briefly, then calls [clearMessage]. */
     val message: StateFlow<String?> = _message
+
+    fun clearMessage() {
+        _message.value = null
+    }
 
     private val _atvPairUi = MutableStateFlow<AtvPairUi?>(null)
     val atvPairUi: StateFlow<AtvPairUi?> = _atvPairUi
@@ -100,6 +104,9 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     val settings: StateFlow<SettingsLoad> = _settings
     private val _sections = MutableStateFlow<Map<String, SectionResult>>(emptyMap())
     val sections: StateFlow<Map<String, SectionResult>> = _sections
+
+    /** What the person typed in Settings and has not saved. A reload from the TV leaves it alone. */
+    val drafts = SettingsDrafts()
 
     /** The TV as stored now, which has the newest address and the Android TV remote flag. */
     private fun tvNow(): PairedTv = app.store.find(tvId) ?: initial
@@ -144,12 +151,15 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     /** Opens a favorite channel. Through the app when it is open, otherwise through the Android TV remote. */
     fun openChannel(favorite: Favorite) {
         val link = CompanionRequests.channelLink(favorite.id)
-        if (status.value is SessionStatus.Online) {
-            call { session.request(CompanionRequests.open(link)) }
-        } else if (atvState.value.connected) {
+        if (status.value !is SessionStatus.Online && atvState.value.connected) {
             atv.openLink(link)
+            _message.value = tuningText(favorite.name)
+        } else {
+            watchChannel(favorite.id, favorite.name)
         }
     }
+
+    private fun tuningText(name: String) = "Tuning the TV to ${name.ifBlank { "this channel" }}."
 
     /** Starts Cable TV on the TV through the Android TV remote. */
     fun openCableTv() {
@@ -286,13 +296,13 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     }
 
     /** Loads the lineup from pasted CSV text. */
-    fun putLineupCsv(csv: String) = lineupAction { pin -> session.request(CompanionRequests.putLineupCsv(pin, csv)) }
+    fun putLineupCsv(csv: String) = lineupAction(mapOf(SettingsDrafts.LINEUP_CSV to csv)) { pin -> session.request(CompanionRequests.putLineupCsv(pin, csv)) }
 
     /** Loads the lineup built into the TV app. */
     fun useBuiltInLineup() = lineupAction { pin -> session.request(CompanionRequests.putLineupBuiltIn(pin)) }
 
     /** Saves the OpenRouter key and model. A null key keeps the saved one. */
-    fun saveOpenRouter(key: String?, model: String?) = lineupAction { pin ->
+    fun saveOpenRouter(key: String?, model: String?) = lineupAction(drafts.typed(SettingsDrafts.LINEUP_KEY, SettingsDrafts.LINEUP_MODEL)) { pin ->
         session.request(CompanionRequests.putLineupKey(pin, key, model))
     }
 
@@ -307,13 +317,14 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
         }
     }
 
-    private fun lineupAction(request: suspend (String?) -> JSONObject) {
+    private fun lineupAction(sent: Map<String, String> = emptyMap(), request: suspend (String?) -> JSONObject) {
         setSection("lineup", SectionResult(busy = true))
         scope.launch {
             try {
                 val reply = withPin(tvId, app.pins, { app.askPin(tvNow().name, it) }) { pin -> request(pin) }
                 reply.optJSONObject("lineup")?.let { _lineup.value = LineupLoad(summary = LineupSummary.fromJson(it)) }
                 val messages = reply.stringList("messages").ifEmpty { listOf("Saved.") }
+                drafts.saved(sent)
                 setSection("lineup", SectionResult(messages = messages))
             } catch (e: CancellationException) {
                 throw e
@@ -370,7 +381,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
                 val sections = saved.data.optJSONObject("sections")?.keys()?.asSequence()?.toList().orEmpty()
                 val target = tvNow()
                 val messages = app.startSync(saved.data, target, sections, "Restore copy to ${target.name}")
-                // Logins and channel settings may have changed, so the Settings tab reloads them.
+                // Logins and channel settings may have changed, so the More page reloads them.
                 _settings.value = SettingsLoad.Idle
                 setSection("copy", SectionResult(messages = messages))
             } catch (e: CancellationException) {
@@ -417,6 +428,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     /** Saves one section. [change] is the `settings` object from SettingsChanges. */
     fun save(section: String, change: JSONObject) {
         setSection(section, SectionResult(busy = true))
+        val sent = drafts.typedIn(section)
         scope.launch {
             try {
                 val reply = withPin(tvId, app.pins, { app.askPin(tvNow().name, it) }) { pin ->
@@ -424,6 +436,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
                 }
                 val saved = SavedReply.fromJson(reply)
                 saved.settings?.let { _settings.value = SettingsLoad.Loaded(it) }
+                drafts.saved(sent)
                 val messages = saved.messages.ifEmpty { listOf("Saved.") }
                 setSection(section, SectionResult(messages = messages))
             } catch (e: CancellationException) {
@@ -468,7 +481,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     // Guide, search and library. Browsing only reads; nothing here changes what the TV shows.
     private val pageSize = 50
 
-    private val gridPage = 60
+    private val gridPageSize = 60
     private val _grid = MutableStateFlow(BrowseLoad<GridPage>())
     val grid: StateFlow<BrowseLoad<GridPage>> = _grid
     private val _searchResults = MutableStateFlow(BrowseLoad<SearchResults>())
@@ -478,62 +491,117 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     private val _libraryMovies = MutableStateFlow(true)
     val libraryMovies: StateFlow<Boolean> = _libraryMovies
 
-    /** Shows a guide category from [startMs] on: the first page of its channels, with the programmes for four hours. */
-    fun loadGrid(group: String, startMs: Long) =
-        browse(_grid, { session.request(CompanionRequests.getGrid(group, startMs, 0, gridPage)) }) { r ->
-            GridPage.fromJson(r)
-        }
+    private val _gridGroup = MutableStateFlow<String?>(null)
 
-    /** Adds the next page of channels to the guide, when the TV has more. */
+    /** The guide category last asked for, which the TV may still be sending. */
+    val gridGroup: StateFlow<String?> = _gridGroup
+
+    // One request at a time per tab. A new one cancels the one before it, so a late answer to an
+    // older question never replaces a newer one.
+    private var gridJob: Job? = null
+    private var searchJob: Job? = null
+    private var libraryJob: Job? = null
+
+    /** Shows a guide category from [startMs] on: the first page of its channels, with the programmes for four hours. */
+    fun loadGrid(group: String, startMs: Long) {
+        _gridGroup.value = group
+        gridJob?.cancel()
+        gridJob = browse(_grid) { gridPage(group, startMs, 0) }
+    }
+
+    /** Adds the next page of channels to the guide, for all the hours it shows, when the TV has more. */
     fun loadMoreGrid() {
         val current = _grid.value.data ?: return
         if (_grid.value.busy || current.channels.size >= current.total) return
-        browse(_grid, { session.request(CompanionRequests.getGrid(current.group, current.startMs, current.channels.size, gridPage)) }) { r ->
-            val next = GridPage.fromJson(r)
-            current.copy(channels = current.channels + next.channels, total = next.total)
+        gridJob = browse(_grid) {
+            var next = gridPage(current.group, current.startMs, current.channels.size)
+            while (next.endMs < current.endMs) {
+                val later = gridPage(current.group, next.endMs, current.channels.size)
+                if (later.endMs <= next.endMs) break
+                next = next.withLater(later)
+            }
+            current.withMoreChannels(next)
         }
     }
 
-    fun search(query: String) = browse(_searchResults, { session.request(CompanionRequests.search(query.trim())) }) { r ->
-        SearchResults(
-            channels = r.optJSONArray("channels").objects { GuideChannel.fromJson(it) },
-            titles = r.optJSONArray("titles").objects { TitleItem.fromJson(it) }
-        )
+    /** Adds the next four hours to every channel the guide shows, up to [GUIDE_MAX_MS] in all. */
+    fun loadLaterGrid() {
+        val current = _grid.value.data ?: return
+        if (_grid.value.busy || !canShowLater(current)) return
+        gridJob = browse(_grid) {
+            var later = gridPage(current.group, current.endMs, 0)
+            while (later.channels.size < current.channels.size) {
+                val more = later.withMoreChannels(gridPage(current.group, current.endMs, later.channels.size))
+                if (more.channels.size == later.channels.size) break
+                later = more
+            }
+            current.withLater(later)
+        }
+    }
+
+    private suspend fun gridPage(group: String, startMs: Long, offset: Int): GridPage =
+        GridPage.fromJson(session.request(CompanionRequests.getGrid(group, startMs, offset, gridPageSize)))
+
+    private var searched: String? = null
+
+    /** Looks for [query] on the TV. The same words again keep the results already there. */
+    fun search(query: String) {
+        val words = query.trim()
+        val last = _searchResults.value
+        if (words == searched && last.error == null && (last.busy || last.data != null)) return
+        searched = words
+        searchJob?.cancel()
+        searchJob = browse(_searchResults) {
+            val r = session.request(CompanionRequests.search(words))
+            SearchResults(
+                channels = r.optJSONArray("channels").objects { GuideChannel.fromJson(it) }.distinctBy { it.id },
+                titles = r.optJSONArray("titles").objects { TitleItem.fromJson(it) }.distinctBy { it.key }
+            )
+        }
+    }
+
+    /** Forgets the search, for example when the box is emptied. */
+    fun clearSearch() {
+        searched = null
+        searchJob?.cancel()
+        _searchResults.value = BrowseLoad()
     }
 
     /** Shows the first page of movies or of shows. */
     fun loadLibrary(movies: Boolean) {
         _libraryMovies.value = movies
         _libraryPage.value = BrowseLoad()
-        browse(_libraryPage, { session.request(CompanionRequests.getLibrary(movies, 0, pageSize)) }) { r ->
-            LibraryPage(r.optJSONArray("items").objects { TitleItem.fromJson(it) }, r.optInt("total"))
-        }
+        libraryJob?.cancel()
+        libraryJob = browse(_libraryPage) { titles(movies, 0) }
     }
 
     /** Adds the next page to the library list, when the TV has more. */
     fun loadMoreLibrary() {
         val current = _libraryPage.value.data ?: return
         if (_libraryPage.value.busy || current.items.size >= current.total) return
-        browse(_libraryPage, { session.request(CompanionRequests.getLibrary(_libraryMovies.value, current.items.size, pageSize)) }) { r ->
-            LibraryPage(current.items + r.optJSONArray("items").objects { TitleItem.fromJson(it) }, r.optInt("total"))
-        }
+        libraryJob = browse(_libraryPage) { current.withMore(titles(_libraryMovies.value, current.items.size)) }
+    }
+
+    private suspend fun titles(movies: Boolean, offset: Int): LibraryPage {
+        val r = session.request(CompanionRequests.getLibrary(movies, offset, pageSize))
+        return LibraryPage(r.optJSONArray("items").objects { TitleItem.fromJson(it) }.distinctBy { it.key }, r.optInt("total"))
     }
 
     /** Tunes the TV to a channel, the same as choosing it in the guide. */
-    fun watchChannel(channelId: String) = sendToTv("Tuning the TV to this channel.") {
+    fun watchChannel(channelId: String, name: String = "") = sendToTv(tuningText(name)) {
         session.request(CompanionRequests.open(CompanionRequests.channelLink(channelId)))
     }
 
     /** Opens a movie or show on the TV. The TV asks for its PIN there when the title is locked. */
-    fun openTitleOnTv(item: TitleItem) = sendToTv("Opening it on the TV.") {
+    fun openTitleOnTv(item: TitleItem) = sendToTv("Opening ${item.name} on the TV.") {
         session.request(CompanionRequests.openTitle(item))
     }
 
-    private fun <T> browse(flow: MutableStateFlow<BrowseLoad<T>>, request: suspend () -> JSONObject, parse: (JSONObject) -> T) {
+    private fun <T> browse(flow: MutableStateFlow<BrowseLoad<T>>, request: suspend () -> T): Job {
         flow.value = flow.value.copy(busy = true, error = null)
-        scope.launch {
+        return scope.launch {
             flow.value = try {
-                BrowseLoad(data = parse(request()))
+                BrowseLoad(data = request())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
