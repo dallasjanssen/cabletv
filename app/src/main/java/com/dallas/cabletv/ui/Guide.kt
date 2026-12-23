@@ -55,7 +55,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.TimeZone
 
-private const val SLOT = 30 * 60_000L
+internal const val SLOT = 30 * 60_000L
 private const val HOUR = 60 * 60_000L
 private const val ROW_PAGE = 6
 /** How long the highlight rests on a category before the grid shows it, so scrolling the list stays smooth. */
@@ -87,7 +87,7 @@ private data class GuideSpot(val focus: GuideFocus, val anchor: Long, val scroll
 private val NO_ROW_FOCUS = GuideFocus(-1, null)
 
 /** Stands in for a channel with no guide data, so every row still has one cell to land on. */
-private val NO_INFO = Program("No guide information", 0L, Long.MAX_VALUE / 4)
+internal val NO_INFO = Program("No guide information", 0L, Long.MAX_VALUE / 4)
 /** Rows whose cells are kept while the guide is open. Larger than a screen, so scrolling does not rebuild them. */
 private const val CELL_CACHE_LIMIT = 400
 
@@ -106,7 +106,7 @@ private data class ProgramChoice(val channel: LiveChannel, val program: Program,
 
 private fun groupOf(ch: LiveChannel) = ch.group.ifBlank { "Other" }
 
-private fun rowsFor(
+internal fun rowsFor(
     group: String,
     channels: List<LiveChannel>,
     favorites: Set<String>,
@@ -185,6 +185,36 @@ fun GuideScreen(
         if (group != GROUP_ALL && group != GROUP_FAVORITES && group != GROUP_RECENT && group !in groups && group !in customGroups) {
             onGroupChange(GROUP_ALL)
         }
+    }
+    // A phone has no highlight to follow, so it gets its own grid, which scrolls under a finger.
+    if (LocalTouch.current) {
+        TouchGuide(
+            nav = nav,
+            channels = channels,
+            currentId = currentId,
+            favorites = favorites,
+            recents = recents,
+            guide = guide,
+            loading = loading,
+            group = group,
+            onGroupChange = onGroupChange,
+            onWatch = onWatch,
+            onReplay = onReplay,
+            onRemind = onRemind,
+            onRecord = onRecord,
+            onToggleFavorite = onToggleFavorite,
+            pinnedGroups = pinnedGroups,
+            onTogglePin = onTogglePin,
+            onPreviewBounds = onPreviewBounds,
+            showToast = showToast,
+            guideRefreshing = guideRefreshing,
+            onRefreshGuide = onRefreshGuide,
+            options = options,
+            groups = groups,
+            customGroups = customGroups,
+            watchCounts = watchCounts
+        )
+        return
     }
     // The category the grid previews while the category panel is open. Null while it shows the chosen one.
     var previewGroup by remember { mutableStateOf<String?>(null) }
@@ -1287,6 +1317,10 @@ fun channelsIn(
     custom: Map<String, List<String>> = emptyMap()
 ): List<LiveChannel> = rowsFor(group, channels, favorites, recents, custom)
 
+/**
+ * A list of categories in a side panel. On a phone the rows are finger sized, the title has a Close
+ * button beside it, and holding a category pins it.
+ */
 @Composable
 fun CategoryPanel(
     title: String,
@@ -1321,9 +1355,11 @@ fun CategoryPanel(
         withFrameNanos { }
         runCatching { start.requestFocus() }
     }
+    val touch = LocalTouch.current
     BoxWithConstraints {
-        SidePanel(
+        CategoryFrame(
             title,
+            onClose,
             Modifier
                 .width(minOf(CATEGORY_PANEL_WIDTH, maxWidth * 0.88f))
                 .onPreviewKeyEvent { ev ->
@@ -1341,7 +1377,7 @@ fun CategoryPanel(
                         onClick = { onPick(g) },
                         modifier = (if (g == focusOn) Modifier.focusRequester(start) else Modifier)
                             .fillMaxWidth()
-                            .height(42.dp)
+                            .height(tapHeight(42.dp))
                             .onPreviewKeyEvent { ev ->
                                 val native = ev.nativeKeyEvent
                                 if (!isOkKey(native.keyCode)) return@onPreviewKeyEvent false
@@ -1363,7 +1399,17 @@ fun CategoryPanel(
                             },
                         shape = RoundedCornerShape(9.dp),
                         contentAlignment = Alignment.CenterStart,
-                        onFocus = { focused -> if (focused) onHighlight(g) }
+                        onFocus = { focused -> if (focused) onHighlight(g) },
+                        // The remote's held OK is handled above. A held finger comes through here.
+                        onHold = if (touch && g !in FIXED_GROUPS) {
+                            {
+                                focusOn = g
+                                onTogglePin(g)
+                                pinTick++
+                            }
+                        } else {
+                            null
+                        }
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (g in pinned && g !in FIXED_GROUPS) {
@@ -1380,8 +1426,24 @@ fun CategoryPanel(
                     }
                 }
             }
-            Text("Hold OK to pin", style = TvType.Caption, color = Tv.Ink3, modifier = Modifier.padding(horizontal = 24.dp).padding(top = 10.dp))
+            Text(if (touch) "Hold a category to pin it" else "Hold OK to pin", style = TvType.Caption, color = Tv.Ink3, modifier = Modifier.padding(horizontal = 24.dp).padding(top = 10.dp))
         }
+    }
+}
+
+/** The panel around the categories. A finger has no Right key to leave with, so a phone gets a Close button. */
+@Composable
+private fun CategoryFrame(title: String, onClose: () -> Unit, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    if (!LocalTouch.current) {
+        SidePanel(title, modifier, content)
+        return
+    }
+    Column(modifier.fillMaxHeight().background(Tv.Surface).padding(top = 12.dp, bottom = 12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(title, style = TvType.Title, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            PillButton("Close", onClose)
+        }
+        content()
     }
 }
 
