@@ -32,11 +32,19 @@ class AtvController(
 
     @Volatile private var current: AtvRemote? = null
     private var job: Job? = null
+    private var target: String? = null
 
-    /** Starts connecting to the TV at [host]. Does nothing while already running. */
+    /**
+     * Starts connecting to the TV at [host]. Does nothing while already running for that address, or
+     * while connected. A TV that moved to a new address before it was reached is tried there.
+     */
     @Synchronized
     fun start(host: String) {
-        if (job?.isActive == true) return
+        if (job?.isActive == true) {
+            if (host == target || current != null) return
+            stop()
+        }
+        target = host
         job = scope.launch(Dispatchers.IO) { run(host) }
     }
 
@@ -81,8 +89,11 @@ class AtvController(
                     return
                 }
             } finally {
-                current = null
-                _state.value = AtvState()
+                // A newer connection may already be in place, for example after the TV moved to a new address.
+                if (current === remote) {
+                    current = null
+                    _state.value = AtvState()
+                }
                 runCatching { remote.close() }
             }
             delay(Backoff.delayMs(attempt++))

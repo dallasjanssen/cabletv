@@ -123,7 +123,7 @@ object AppUpdater {
         try {
             context.startActivity(intent)
         } catch (e: ActivityNotFoundException) {
-            throw Exception("This TV has no installer that can open the update.")
+            throw Exception("This device has no installer that can open the update.")
         }
     }
 

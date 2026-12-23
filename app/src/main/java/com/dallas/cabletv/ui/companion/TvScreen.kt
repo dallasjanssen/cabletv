@@ -1,37 +1,64 @@
 package com.dallas.cabletv.ui.companion
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ScrollableTabRow
-import androidx.compose.material3.Tab
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import com.dallas.cabletv.data.companion.client.PairedTv
 import com.dallas.cabletv.data.companion.client.SessionStatus
 import com.dallas.cabletv.ui.StatusChip
 import com.dallas.cabletv.ui.Tv
+import com.dallas.cabletv.ui.TvIcons
 import com.dallas.cabletv.ui.TvType
 
-/** The tabs on one TV's screen, in order. The body below switches on the same positions. */
-private val tabNames = listOf("Remote", "Guide", "Search", "Library", "Settings", "Debug")
+/** The pages of one TV's screen, in the order the bar shows them. */
+internal enum class TvPage(val label: String, val icon: ImageVector) {
+    REMOTE("Remote", TvIcons.Remote),
+    GUIDE("Guide", TvIcons.Guide),
+    SEARCH("Search", TvIcons.Search),
+    LIBRARY("Library", TvIcons.Film),
+    MORE("More", TvIcons.Settings)
+}
 
-/** One TV's screen: Remote, the guide, search, the library, settings and the debug log. The connection lives while this screen is open. */
+/**
+ * One TV's screen: the remote, the guide, search, the library, and its settings under More. The
+ * connection lives while this screen is open. Back goes to My TVs.
+ */
 @Composable
 fun TvScreen(model: CompanionModel, tvId: String, onBack: () -> Unit) {
     val tvs by model.tvs.collectAsState()
@@ -46,63 +73,127 @@ fun TvScreen(model: CompanionModel, tvId: String, onBack: () -> Unit) {
         onDispose { m.stop() }
     }
     val status by m.status.collectAsState()
-    var tab by rememberSaveable { mutableStateOf(0) }
+    var reach by remember(m) { mutableStateOf(Reach.CONNECTING) }
+    LaunchedEffect(m) { m.status.collect { reach = nextReach(reach, it) } }
 
-    Column(Modifier.fillMaxSize()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            QuietButton("Back", onClick = onBack)
-            Text(tv.name, style = TvType.Headline, color = Tv.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            when (status) {
-                is SessionStatus.Online -> StatusChip("Connected", true)
-                is SessionStatus.Connecting -> StatusChip("Connecting", false)
-                else -> StatusChip("Not connected", false)
-            }
+    // The app can open straight on this screen, so a TV that is not answering is looked for here too.
+    // When it turns up at a new address, the connection tries it there.
+    if (reach != Reach.ONLINE) {
+        DisposableEffect(model) {
+            model.startDiscovery()
+            onDispose { model.stopDiscovery() }
         }
-        ScrollableTabRow(
-            selectedTabIndex = tab,
-            containerColor = Tv.Bg,
-            contentColor = Tv.Accent,
-            edgePadding = 8.dp
-        ) {
-            tabNames.forEachIndexed { index, label ->
-                Tab(
-                    selected = tab == index,
-                    onClick = { tab = index },
-                    text = { Text(label, style = TvType.BodyStrong) },
-                    selectedContentColor = Tv.Accent,
-                    unselectedContentColor = Tv.Ink2
-                )
-            }
-        }
-        val s = status
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (s is SessionStatus.IdentityChanged || s is SessionStatus.NotPaired) {
-                Column(Modifier.padding(16.dp)) {
-                    SectionCard("Pair again") {
-                        val text = if (s is SessionStatus.IdentityChanged) s.message else "This TV does not know this phone. Pair it again."
-                        MessageLine(text, error = true)
-                        PrimaryButton(
-                            "Pair again",
-                            onClick = { model.startPairing(tv.host, tv.port, tv.name, repairId = tv.id) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
+    }
+
+    var page by rememberSaveable { mutableStateOf(TvPage.REMOTE) }
+    val message by m.message.collectAsState()
+
+    TvPageBars(page, onPage = { page = it }) {
+        Column(Modifier.fillMaxSize()) {
+            BackBar(tv.name, onBack) {
+                when (reach) {
+                    Reach.ONLINE -> StatusChip("Connected", true)
+                    Reach.CONNECTING -> StatusChip("Connecting", false)
+                    Reach.OFFLINE -> StatusChip("Not connected", false)
                 }
-            } else when (tab) {
-                0 -> RemoteTab(m, tv)
-                1 -> GuideTab(m)
-                2 -> SearchTab(m)
-                3 -> LibraryTab(m)
-                4 -> SettingsTab(m)
-                else -> DebugTab(m)
+            }
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                val s = status
+                if (s is SessionStatus.IdentityChanged || s is SessionStatus.NotPaired) {
+                    PairAgain(
+                        if (s is SessionStatus.IdentityChanged) s.message else "This TV does not know this phone. Pair it again."
+                    ) { model.startPairing(tv.host, tv.port, tv.name, repairId = tv.id) }
+                } else {
+                    PageBody(page, m, tv, reach)
+                }
+                BriefNotice(message, onGone = { m.clearMessage() }, modifier = Modifier.align(Alignment.BottomCenter))
             }
         }
     }
 
+    PowerPairingDialogs(m, tv)
+}
+
+/** The page being shown. Each one keeps its scroll place and typing while another is up. */
+@Composable
+private fun PageBody(page: TvPage, m: TvScreenModel, tv: PairedTv, reach: Reach) {
+    val kept = rememberSaveableStateHolder()
+    kept.SaveableStateProvider(page.name) {
+        when (page) {
+            TvPage.REMOTE -> RemoteTab(m, tv, reach)
+            TvPage.GUIDE -> GuideTab(m, reach)
+            TvPage.SEARCH -> SearchTab(m, reach)
+            TvPage.LIBRARY -> LibraryTab(m, reach)
+            TvPage.MORE -> SettingsTab(m, reach)
+        }
+    }
+}
+
+@Composable
+private fun PairAgain(text: String, onPair: () -> Unit) {
+    Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        SectionCard("Pair again") {
+            MessageLine(text, error = true)
+            PrimaryButton("Pair again", onClick = onPair, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+/**
+ * [content] with the page bar: along the bottom on an upright phone, down the left side on one held
+ * sideways, where height is short. The bottom bar gives way to the keyboard.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun TvPageBars(page: TvPage, onPage: (TvPage) -> Unit, content: @Composable () -> Unit) {
+    val latest by rememberUpdatedState(content)
+    // Turning the phone moves the page to the other layout with everything in it kept.
+    val body = remember { movableContentOf<Modifier> { space -> Box(space) { latest() } } }
+
+    @Composable
+    fun Items(item: Modifier) {
+        TvPage.entries.forEach { p -> PageItem(p, p == page, item) { onPage(p) } }
+    }
+
+    val typing = WindowInsets.isImeVisible
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // The keyboard takes height away, so the sides are not compared while it is up.
+        val sideways = maxWidth > 600.dp || (!typing && maxWidth > maxHeight)
+        if (sideways) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(76.dp).fillMaxHeight().background(Tv.Surface).verticalScroll(rememberScrollState())) {
+                    Items(Modifier.fillMaxWidth().height(60.dp))
+                }
+                body(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                body(Modifier.weight(1f).fillMaxWidth())
+                if (!typing) {
+                    Row(Modifier.fillMaxWidth().background(Tv.Surface)) { Items(Modifier.weight(1f).height(60.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PageItem(page: TvPage, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val color = if (selected) Tv.Accent else Tv.Ink2
+    Column(
+        modifier.selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(page.icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(3.dp))
+        Text(page.label, style = TvType.CaptionStrong, color = color, maxLines = 1)
+    }
+}
+
+/** The dialogs for pairing the TV's own remote: connecting, the code, and a failure. */
+@Composable
+private fun PowerPairingDialogs(m: TvScreenModel, tv: PairedTv) {
     val atvUi by m.atvPairUi.collectAsState()
     when (val ui = atvUi) {
         null -> Unit
@@ -112,7 +203,7 @@ fun TvScreen(model: CompanionModel, tvId: String, onBack: () -> Unit) {
             confirmLabel = "Cancel",
             onConfirm = { m.cancelAtvPairing() },
             onDismiss = { m.cancelAtvPairing() },
-            dismissLabel = "Close"
+            dismissLabel = null
         )
         is AtvPairUi.EnterCode -> CodeDialog(
             title = "Power and volume",

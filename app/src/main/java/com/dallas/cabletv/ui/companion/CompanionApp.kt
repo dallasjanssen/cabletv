@@ -1,17 +1,26 @@
 package com.dallas.cabletv.ui.companion
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,15 +52,20 @@ private const val ROUTE_TV_PREFIX = "tv:"
 
 /**
  * The phone app: My TVs, a TV's screen, and Sync. [onWatchOnPhone] switches to the existing Cable
- * TV app in the same activity. Dialogs for pairing and PINs sit above every screen.
+ * TV app in the same activity. With [openLastTv], for a fresh start of the app, it opens on the TV that
+ * was open last. [volumeKeys] lets the Remote tab use the phone's volume buttons. Dialogs for pairing
+ * and PINs sit above every screen.
  */
 @Composable
-fun CompanionApp(onWatchOnPhone: () -> Unit) {
+fun CompanionApp(openLastTv: Boolean = false, volumeKeys: VolumeKeys? = null, onWatchOnPhone: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val model = remember { CompanionModel(context, scope) }
     DisposableEffect(model) { onDispose { model.close() } }
-    var route by rememberSaveable { mutableStateOf(ROUTE_TVS) }
+    val lastTv = remember { LastTv(context) }
+    var route by rememberSaveable {
+        mutableStateOf(tvToOpen(openLastTv, lastTv.id, model.tvs.value.map { it.id })?.let { ROUTE_TV_PREFIX + it } ?: ROUTE_TVS)
+    }
 
     BackHandler(enabled = route != ROUTE_TVS) { route = ROUTE_TVS }
 
@@ -119,9 +133,23 @@ fun CompanionApp(onWatchOnPhone: () -> Unit) {
         }
     }
 
+    // The build waiting for Android's permission page, and a count of the returns from that page.
+    var askedToInstall by remember { mutableStateOf<AppUpdater.Release?>(null) }
+    var installReturns by remember { mutableIntStateOf(0) }
+    val allowInstalls = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { installReturns++ }
+
     fun installOffered(release: AppUpdater.Release) {
         if (!context.packageManager.canRequestPackageInstalls()) {
-            updateNote = "Allow installs from Cable TV in Android settings, then press Install again."
+            // Android asks once whether this app may install. Its page for that opens, and the download
+            // starts when the person comes back having allowed it.
+            val page = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            askedToInstall = release
+            try {
+                allowInstalls.launch(page)
+            } catch (e: ActivityNotFoundException) {
+                askedToInstall = null
+                updateNote = "Allow installs from Cable TV in Android settings, then tap Install again."
+            }
             return
         }
         installing = true
@@ -141,20 +169,35 @@ fun CompanionApp(onWatchOnPhone: () -> Unit) {
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Tv.Bg).systemBarsPadding().imePadding()) {
-        when {
-            route == ROUTE_SYNC -> SyncScreen(model, onBack = { route = ROUTE_TVS })
-            route.startsWith(ROUTE_TV_PREFIX) -> TvScreen(
-                model,
-                tvId = route.removePrefix(ROUTE_TV_PREFIX),
-                onBack = { route = ROUTE_TVS }
-            )
-            else -> MyTvsScreen(
-                model,
-                onOpenTv = { route = ROUTE_TV_PREFIX + it },
-                onSync = { route = ROUTE_SYNC },
-                onWatchOnPhone = { checkThenWatch() }
-            )
+    LaunchedEffect(installReturns) {
+        val release = askedToInstall ?: return@LaunchedEffect
+        askedToInstall = null
+        if (context.packageManager.canRequestPackageInstalls()) {
+            installOffered(release)
+        } else {
+            updateNote = "Android does not allow installs from Cable TV yet. Tap Install to change that."
+        }
+    }
+
+    CompositionLocalProvider(LocalVolumeKeys provides volumeKeys) {
+        Box(Modifier.fillMaxSize().background(Tv.Bg).systemBarsPadding().imePadding()) {
+            when {
+                route == ROUTE_SYNC -> SyncScreen(model, onBack = { route = ROUTE_TVS })
+                route.startsWith(ROUTE_TV_PREFIX) -> TvScreen(
+                    model,
+                    tvId = route.removePrefix(ROUTE_TV_PREFIX),
+                    onBack = { route = ROUTE_TVS }
+                )
+                else -> MyTvsScreen(
+                    model,
+                    onOpenTv = {
+                        lastTv.id = it
+                        route = ROUTE_TV_PREFIX + it
+                    },
+                    onSync = { route = ROUTE_SYNC },
+                    onWatchOnPhone = { checkThenWatch() }
+                )
+            }
         }
     }
 
@@ -191,7 +234,7 @@ private fun PairingDialogs(model: CompanionModel) {
             confirmLabel = "Cancel",
             onConfirm = { model.cancelPairing() },
             onDismiss = { model.cancelPairing() },
-            dismissLabel = "Close"
+            dismissLabel = null
         )
         is PairUi.EnterCode -> key(state.error) {
             CodeDialog(

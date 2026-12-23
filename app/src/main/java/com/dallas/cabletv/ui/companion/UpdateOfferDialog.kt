@@ -4,12 +4,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.dallas.cabletv.BuildConfig
@@ -36,9 +39,11 @@ fun UpdateOfferDialog(
     Dialog(onDismissRequest = { if (!busy) { if (beforeWatch) onCancel() else onLater() } }) {
         Column(
             Modifier
-                .fillMaxSize()
-                .background(Tv.Bg)
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Tv.Surface)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text("A newer build is out", style = TvType.Section, color = Tv.Ink)
@@ -51,7 +56,7 @@ fun UpdateOfferDialog(
                 style = TvType.Body,
                 color = Tv.Ink2
             )
-            note?.let { SectionCard(null) { MessageLine(it, error = true) } }
+            note?.let { MessageLine(it, error = true) }
             PrimaryButton(
                 if (busy) "Downloading..." else if (beforeWatch) "Install and then watch" else "Install now",
                 onClick = onInstall,
