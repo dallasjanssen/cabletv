@@ -92,8 +92,6 @@ object TvIcons {
     val VolumeDown = outline("volumeDown", "M5.5 9.5H9l4.5-4v13l-4.5-4H5.5z", "M17 9a4.5 4.5 0 0 1 0 6")
     val VolumeOff = outline("volumeOff", "M4 9.5h3.5L12 5.5v13l-4.5-4H4z", "M16 9.5l5 5M21 9.5l-5 5")
     val Info = outline("info", "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0z", "M12 11.5v5M12 7.8h.01")
-    val More = filled("more", "M12 3.2a1.9 1.9 0 1 1 0 3.8a1.9 1.9 0 1 1 0-3.8z", "M12 10.1a1.9 1.9 0 1 1 0 3.8a1.9 1.9 0 1 1 0-3.8z", "M12 17a1.9 1.9 0 1 1 0 3.8a1.9 1.9 0 1 1 0-3.8z")
-    val Close = outline("close", "M6 6l12 12M18 6L6 18")
     val PlayPause = filled("playPause", "M3 5v14l9-7z", "M14 5h3v14h-3z", "M19 5h3v14h-3z")
     val Remote = outline("remote", "M9.5 2.5h5a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2z", "M12 6.5h.01M10.5 11h3M12 9.5v3M12 17h.01")
     val Swap = outline("swap", "M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4")
