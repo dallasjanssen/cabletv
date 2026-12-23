@@ -47,7 +47,7 @@ The screens are laid out for Android TV's 960 by 540 grid, with one typeface (Fi
 3. Phone: pick your phone at the top and press Run.
 4. Android TV: build the APK with **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The file is at `app/build/outputs/apk/debug/app-debug.apk`.
 
-When the app opens and a newer build is out, it offers it on screen with Install now and Later. Later puts it away until the app is opened again an hour or more later. The app looks at most once an hour, and Settings, Updates can always check by hand.
+When the app opens, on a TV or a phone, and a newer build is out, it offers it on screen with Install now and Later. Later puts it away until the app is opened again an hour or more later. The app looks at most once an hour, and Settings, Updates can always check by hand.
 
 In-app updates only work with the release build: the `cabletv-release-apk` artifact from the CI run, or the APK attached to a GitHub release. A debug build is signed with a different key, so Android will not install a release update over it. Use the debug build for development.
 
