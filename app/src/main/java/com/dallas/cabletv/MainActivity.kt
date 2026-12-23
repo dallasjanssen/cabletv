@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -17,6 +18,8 @@ import com.dallas.cabletv.data.PlayerOptionsStore
 import com.dallas.cabletv.data.SettingsStore
 import com.dallas.cabletv.data.companion.isTelevision
 import com.dallas.cabletv.ui.CableApp
+import com.dallas.cabletv.ui.LocalOpenMyTvs
+import com.dallas.cabletv.ui.LocalTouch
 import com.dallas.cabletv.ui.TvTheme
 import com.dallas.cabletv.ui.companion.CompanionApp
 import com.dallas.cabletv.ui.enterPictureInPicture
@@ -52,7 +55,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             TvTheme {
                 if (showCable) {
-                    CableApp(store, link = link, onLinkHandled = { link = null })
+                    // A phone gets the touch layout and a way back to My TVs. A TV gets neither.
+                    CompositionLocalProvider(
+                        LocalTouch provides phone,
+                        LocalOpenMyTvs provides if (phone) ({ openMyTvs() }) else null
+                    ) {
+                        CableApp(store, link = link, onLinkHandled = { link = null })
+                    }
                 } else {
                     CompanionApp(onWatchOnPhone = {
                         showCable = true
@@ -61,6 +70,13 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** Leaves Watch on this phone. The player stops with the screen that owned it. */
+    private fun openMyTvs() {
+        link = null
+        showCable = false
+        keepAwakeWhileWatching()
     }
 
     override fun onNewIntent(intent: Intent) {

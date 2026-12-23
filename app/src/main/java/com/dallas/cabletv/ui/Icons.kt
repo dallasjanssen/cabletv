@@ -68,5 +68,6 @@ object TvIcons {
     val Check = outline("check", "M5 12.5l4.5 4.5L19 7.5")
     val Plus = outline("plus", "M12 5v14M5 12h14")
     val Back = outline("back", "M15 6l-6 6 6 6")
+    val Settings = outline("settings", "M4 7h9M19 7h1M4 17h1M11 17h9", "M19 7a3 3 0 1 1-6 0a3 3 0 1 1 6 0z", "M11 17a3 3 0 1 1-6 0a3 3 0 1 1 6 0z")
     val Home = outline("home", "M3.5 11L12 4l8.5 7", "M5.5 9.5V20h13V9.5", "M10 20v-5.5h4V20")
 }

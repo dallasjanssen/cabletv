@@ -1292,12 +1292,16 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val pairedPhones by pairedPhonesFlow.collectAsState()
 
     var exitAt by remember { mutableLongStateOf(0L) }
+    val openMyTvs = LocalOpenMyTvs.current
     val nav = NavActions(
         select = { tab -> go(tab.toScreen()) },
         back = {
             // Live TV returns here. Leaving the app can ask for a second Back, so one press does not close it.
             if (screen != Screen.Home) {
                 go(Screen.Home)
+            } else if (openMyTvs != null) {
+                // On a phone, Home sits on top of My TVs.
+                openMyTvs()
             } else if (!playerOptions.doubleBackToExit || SystemClock.elapsedRealtime() - exitAt < 2_000L) {
                 (context as? Activity)?.finish()
             } else {
