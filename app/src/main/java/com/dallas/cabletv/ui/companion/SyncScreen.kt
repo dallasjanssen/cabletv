@@ -74,13 +74,19 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
     val from = tvs.firstOrNull { it.id == fromId }
     val to = tvs.firstOrNull { it.id == toId }
     // Read again after each Copy, so the phone's line shows the copy that was just saved.
-    val phoneCopy = remember(outcome) { model.copies.saved(PHONE_SYNC_ID) }
-    val savedAt = phoneCopy?.let { SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(it.savedAtMs)) }
-    val phoneNote = if (savedAt != null) "Copy saved $savedAt" else "No copy yet. Copy from a TV to this phone first."
+    val phone = remember(outcome) { model.phoneSource() }
+    val savedAt = phone.copySavedAtMs?.let { SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(it)) }
+    val fromPhoneNote = when {
+        phone.ownLogins && savedAt != null -> "Sends the logins this phone watches with. The rest is from the copy saved $savedAt."
+        phone.ownLogins -> "Sends the logins this phone watches with. To send more, copy from a TV to this phone first."
+        savedAt != null -> "Copy saved $savedAt"
+        else -> "Nothing to copy yet. Copy from a TV to this phone first."
+    }
+    val toPhoneNote = if (savedAt != null) "Copy saved $savedAt" else "No copy yet."
 
     val ready = fromId != null && toId != null && fromId != toId &&
         (fromPhone || from != null) && (toPhone || to != null) &&
-        (!fromPhone || phoneCopy != null) && picks.isNotEmpty() && !busy
+        (!fromPhone || phone.data != null) && picks.isNotEmpty() && !busy
 
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -102,8 +108,8 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
                 tvs = tvs,
                 selected = fromId,
                 other = toId,
-                phoneNote = phoneNote,
-                phoneEnabled = phoneCopy != null,
+                phoneNote = fromPhoneNote,
+                phoneEnabled = phone.data != null,
                 onSelect = { fromId = it; outcome = null }
             )
             EndpointChoice(
@@ -111,7 +117,7 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
                 tvs = tvs,
                 selected = toId,
                 other = fromId,
-                phoneNote = phoneNote,
+                phoneNote = toPhoneNote,
                 phoneEnabled = true,
                 onSelect = { toId = it; outcome = null }
             )
@@ -156,7 +162,7 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
                             when {
                                 fromPhone && to != null -> {
                                     messages = model.syncFromPhone(to, sections)
-                                    title = "Copied from this phone to ${to.name}."
+                                    title = if (model.syncReview.value != null) "Review the differences for ${to.name}." else "Copied from this phone to ${to.name}."
                                 }
                                 toPhone && from != null -> {
                                     messages = model.syncToPhone(from, sections)
@@ -193,7 +199,7 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
 
 /**
  * The places to pick from: each paired TV, then this phone. The place chosen in the other list
- * cannot be picked here. [phoneEnabled] is false when the phone has no copy to send from.
+ * cannot be picked here. [phoneEnabled] is false when the phone has nothing to send.
  */
 @Composable
 private fun EndpointChoice(

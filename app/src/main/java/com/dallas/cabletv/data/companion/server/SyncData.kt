@@ -61,21 +61,7 @@ class SyncData(private val target: SyncTarget, private val tvName: String) {
         val s = target.settings()
         val profiles = target.profiles()
         if (Sections.LOGINS in sections) {
-            out.put(
-                Sections.LOGINS,
-                JSONObject()
-                    .put("xtream_server", s.xtreamServer)
-                    .put("xtream_user", s.xtreamUser)
-                    .put("xtream_pass", s.xtreamPass)
-                    .put("m3u_url", s.m3uUrl)
-                    .put("epg_url", s.epgUrl)
-                    .put("stalker_url", s.stalkerUrl)
-                    .put("stalker_mac", s.stalkerMac)
-                    .put("jellyfin_server", s.jellyfinServer)
-                    .put("jellyfin_token", s.jellyfinToken)
-                    .put("jellyfin_user_id", s.jellyfinUserId)
-                    .put("subscription_expiry", s.subscriptionExpiryMs)
-            )
+            out.put(Sections.LOGINS, loginsJson(s))
         }
         if (Sections.CHANNELS in sections) {
             val list = JSONArray()
@@ -184,6 +170,20 @@ class SyncData(private val target: SyncTarget, private val tvName: String) {
         /** The profile called [name], ignoring case and spaces around it. */
         fun matchProfile(profiles: List<Profile>, name: String): Profile? =
             profiles.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
+
+        /** The logins section for [s]. */
+        fun loginsJson(s: Settings): JSONObject = JSONObject()
+            .put("xtream_server", s.xtreamServer)
+            .put("xtream_user", s.xtreamUser)
+            .put("xtream_pass", s.xtreamPass)
+            .put("m3u_url", s.m3uUrl)
+            .put("epg_url", s.epgUrl)
+            .put("stalker_url", s.stalkerUrl)
+            .put("stalker_mac", s.stalkerMac)
+            .put("jellyfin_server", s.jellyfinServer)
+            .put("jellyfin_token", s.jellyfinToken)
+            .put("jellyfin_user_id", s.jellyfinUserId)
+            .put("subscription_expiry", s.subscriptionExpiryMs)
 
         /** [settings] with the logins in [logins] replacing the ones it has. Keys that are missing are left alone. */
         fun applyLogins(settings: Settings, logins: JSONObject): Settings {
