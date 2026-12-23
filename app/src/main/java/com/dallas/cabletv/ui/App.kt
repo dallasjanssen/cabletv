@@ -1539,7 +1539,10 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                                 else -> withContext(Dispatchers.IO) { runCatching { portal.resolveLink(ch.streamUrl) }.getOrNull() }
                             }
                         },
-                        onClose = { go(Screen.Live) }
+                        onClose = { go(Screen.Live) },
+                        guide = guide,
+                        favorites = favorites,
+                        recents = recents
                     )
                     Screen.OnDemand -> OnDemandScreen(
                         nav = nav,

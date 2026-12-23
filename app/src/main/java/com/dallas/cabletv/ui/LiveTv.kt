@@ -35,6 +35,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -530,6 +531,8 @@ private enum class LivePanel { None, Options, Channels, Replay, Tracks }
  * [onTune] is a direct choice by index and asks for the PIN on a locked channel. [onStep] moves up
  * or down by one and skips locked channels. [overlayOpen] is true while the PIN pad or a reminder
  * is on top, so the screen takes focus back when it closes.
+ *
+ * On a phone a tap shows or hides the controls and a swipe up or down changes channel. See TouchPlayer.kt.
  */
 @Composable
 fun LiveTvScreen(
@@ -591,6 +594,11 @@ fun LiveTvScreen(
     val emptyAction = remember { FocusRequester() }
     // With no channels to show, Try again and Settings take the remote instead of the screen.
     val emptyActions = channels.isEmpty() && !loading
+    val touch = LocalTouch.current
+    val turn = if (touch) rememberScreenTurn() else null
+    // The phone's controls, and a count of taps on them, so they hide a few seconds after the last one.
+    var controls by remember { mutableStateOf(false) }
+    var controlsTick by remember { mutableIntStateOf(0) }
 
     // The channel the list highlights plays as a preview. OK keeps it. Any other way out of the list
     // (Back, Right, the timeout, a key that changes panel) returns to the channel that was playing.
@@ -724,8 +732,17 @@ fun LiveTvScreen(
         SleepTimer.choose(next)
     }
 
+    // On a phone one Back is enough. The remote's key choices do not apply there.
+    fun touchBack() {
+        if (replaying) onReturnToLive() else leave()
+    }
+
     // Leaving is the Back that has nothing left to close. A panel's Back stays a single press.
     BackHandler(enabled = panel == LivePanel.None) {
+        if (touch) {
+            touchBack()
+            return@BackHandler
+        }
         if (SystemClock.elapsedRealtime() < suppressBackUntil) return@BackHandler
         val action = RemoteActions.actionFor("back", options)
         if (action != null) {
@@ -773,8 +790,16 @@ fun LiveTvScreen(
         if (player.failed) player.retry()
     }
 
+    LaunchedEffect(controls, controlsTick, player.playing, panel) {
+        if (!controls || !player.playing || panel != LivePanel.None) return@LaunchedEffect
+        delay(4_000)
+        controls = false
+    }
+
     // The options bar and channel list close by themselves after a while without a key press.
+    // On a phone they stay until they are closed.
     LaunchedEffect(panel, lastKey) {
+        if (touch) return@LaunchedEffect
         val wait = when (panel) {
             LivePanel.Options -> 10_000L
             // Long enough to read through a category without the list vanishing.
@@ -811,6 +836,7 @@ fun LiveTvScreen(
                 val ok = code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_NUMPAD_ENTER
                 // Back that only closes a panel is left for that panel. A mapped Back applies when nothing is open.
                 if (code == KeyEvent.KEYCODE_BACK) {
+                    if (touch) return@onPreviewKeyEvent false
                     if (panel != LivePanel.None) return@onPreviewKeyEvent false
                     if (up && consumeBackUp) {
                         consumeBackUp = false
@@ -959,16 +985,45 @@ fun LiveTvScreen(
             }
             .focusRequester(rootFocus)
             .focusable()
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
-                // A tap on a phone opens the options bar, like OK on a remote.
-                when {
-                    panel != LivePanel.None -> close()
-                    locked -> onUnlock()
-                    channels.isNotEmpty() -> { panel = LivePanel.Options }
+            .then(
+                if (touch) Modifier else Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {
+                    // A mouse click opens the options bar, like OK on a remote.
+                    when {
+                        panel != LivePanel.None -> close()
+                        locked -> onUnlock()
+                        channels.isNotEmpty() -> { panel = LivePanel.Options }
+                    }
                 }
-            }
+            )
     ) {
+        // What a phone says in place of the picture. The TV has its own wording below.
+        val problem = when {
+            !touch -> null
+            channels.isEmpty() && loading -> TouchProblem("Finding your channels", "This takes a few seconds the first time.", null, null) {}
+            channels.isEmpty() && error != null ->
+                TouchProblem("Your channels did not load", "${error.trim().trimEnd('.')}. Check your login in Settings, Live TV.", "Try again", TvIcons.Replay, onReload)
+            channels.isEmpty() -> TouchProblem("No channels yet", "Add your TV provider in Settings, Live TV.", "Settings", TvIcons.Settings, onOpenSettings)
+            locked -> TouchProblem("This channel is locked", "Enter the PIN to watch it, or pick another channel.", "Enter PIN", TvIcons.Lock, onUnlock)
+            player.failed && replaying -> TouchProblem("The replay did not start", "The provider did not send this replay.", "Try again", TvIcons.Replay) { player.retry() }
+            player.failed && player.limited ->
+                TouchProblem("Too many streams for this provider", "Stop a recording or another picture, then try again.", "Try again", TvIcons.Replay) { player.retry() }
+            player.failed -> TouchProblem("No signal on ${current?.name ?: "this channel"}", "The provider is not sending this channel right now.", "Try again", TvIcons.Replay) { player.retry() }
+            else -> null
+        }
+        val showControls = touch && (controls || problem != null)
+        if (touch) {
+            Box(
+                Modifier.fillMaxSize().pictureGestures(
+                    onTap = { if (problem == null) controls = !controls },
+                    onSwipe = {
+                        controlsTick++
+                        step(it)
+                    }
+                )
+            )
+        }
         when {
+            touch -> Unit
             channels.isEmpty() -> Column(
                 Modifier.fillMaxSize().background(Tv.Scrim),
                 verticalArrangement = Arrangement.Center,
@@ -1028,20 +1083,20 @@ fun LiveTvScreen(
             }
         }
 
-        if (player.buffering && !player.failed && !locked && channels.isNotEmpty() && !showBanner && panel == LivePanel.None) {
+        if (player.buffering && !player.failed && !locked && channels.isNotEmpty() && !showBanner && panel == LivePanel.None && !showControls) {
             Text(
                 "Loading",
                 style = TvType.SmallStrong,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(40.dp)
+                    .padding(if (touch) 16.dp else 40.dp)
                     .clip(RoundedCornerShape(999.dp))
                     .background(Tv.Scrim)
                     .padding(horizontal = 14.dp, vertical = 7.dp)
             )
         }
 
-        if (replaying && panel == LivePanel.None) {
+        if (!touch && replaying && panel == LivePanel.None) {
             Row(
                 Modifier
                     .align(Alignment.TopStart)
@@ -1084,7 +1139,7 @@ fun LiveTvScreen(
 
         // Paused, or watching behind live after a pause or a rewind. Sleep has its own line.
         val paused = !player.playing
-        if (SleepTimer.message == null && !replaying && !locked && !player.failed && current != null && panel == LivePanel.None &&
+        if (!touch && SleepTimer.message == null && !replaying && !locked && !player.failed && current != null && panel == LivePanel.None &&
             (paused || (player.behindLive && !player.atLiveEdge()))
         ) {
             Row(
@@ -1103,6 +1158,16 @@ fun LiveTvScreen(
                     style = TvType.CaptionStrong
                 )
             }
+        }
+
+        if (touch && !showControls && panel == LivePanel.None && current != null) {
+            val status = when {
+                replaying -> if (paused) "Replay paused" else "Replay"
+                paused -> "Paused"
+                player.behindLive && !player.atLiveEdge() -> "Behind live"
+                else -> null
+            }
+            status?.let { TouchStatus(it, Modifier.align(Alignment.TopStart)) }
         }
 
         // Typed digits, and the channel they match. A number with no channel says so, and nothing tunes.
@@ -1131,7 +1196,7 @@ fun LiveTvScreen(
         }
 
         AnimatedVisibility(
-            visible = showBanner && panel == LivePanel.None && current != null,
+            visible = showBanner && panel == LivePanel.None && current != null && !showControls,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.align(Alignment.BottomStart)
@@ -1139,7 +1204,7 @@ fun LiveTvScreen(
             if (current != null) ChannelBanner(current, nn, current.id in favorites, replaying, options.infoTransparency)
         }
 
-        if (replaying && panel == LivePanel.None) {
+        if (!touch && replaying && panel == LivePanel.None) {
             ReplayTransport(
                 player = player,
                 backSec = options.barBackSec,
@@ -1149,7 +1214,97 @@ fun LiveTvScreen(
             )
         }
 
-        if (panel == LivePanel.Options && current != null) {
+        fun toggleFavorite(ch: LiveChannel) {
+            val adding = ch.id !in favorites
+            onToggleFavorite(ch)
+            showToast(if (adding) "Added ${ch.name} to favorites" else "Removed ${ch.name} from favorites")
+        }
+
+        if (showControls && turn != null && panel == LivePanel.None) {
+            fun open(next: LivePanel) {
+                controls = false
+                showBanner = false
+                panel = next
+            }
+            TouchLiveControls(
+                channel = current,
+                nn = nn,
+                isFavorite = current != null && current.id in favorites,
+                replaying = replaying,
+                player = player,
+                backSec = options.barBackSec,
+                forwardSec = options.barForwardSec,
+                turn = turn,
+                problem = problem,
+                actions = LiveTouchActions(
+                    back = { touchBack() },
+                    step = {
+                        controlsTick++
+                        step(it)
+                    },
+                    togglePlay = {
+                        controlsTick++
+                        player.togglePause()
+                    },
+                    seekBy = {
+                        controlsTick++
+                        player.seekBy(it)
+                    },
+                    backToLive = {
+                        controlsTick++
+                        if (replaying) onReturnToLive() else player.backToLive()
+                    },
+                    stay = { controlsTick++ },
+                    channels = { open(LivePanel.Channels) },
+                    guide = onOpenGuide,
+                    favorite = {
+                        controlsTick++
+                        current?.let { toggleFavorite(it) }
+                    },
+                    tracks = { open(LivePanel.Tracks) },
+                    more = { open(LivePanel.Options) }
+                )
+            )
+        }
+
+        // An open panel dims the picture, and a tap beside it closes it.
+        if (touch && panel != LivePanel.None) {
+            Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { close() }))
+        }
+
+        if (touch && panel == LivePanel.Options && current != null) {
+            val phone = remember(context) { context.activity() }
+            fun item(label: String, icon: ImageVector, onClick: () -> Unit) = MoreItem(label, icon) {
+                close()
+                onClick()
+            }
+            TouchMoreSheet(
+                title = nn?.now?.title ?: current.name,
+                body = nn?.now?.desc,
+                items = buildList {
+                    if (canReplay && current.catchup && !replaying) add(MoreItem("Watch from the start", TvIcons.Replay) { panel = LivePanel.Replay })
+                    add(item("Record", TvIcons.Record) {
+                        val showing = nn?.now
+                        if (showing == null) showToast("There is nothing to record right now") else onRecord(current, showing)
+                    })
+                    add(item(multiLabel(options.multiviewSlots), TvIcons.Grid, onMultiView))
+                    add(item("Last channel", TvIcons.SkipBack, onLastChannel))
+                    add(MoreItem("Sleep timer", TvIcons.Sleep, if (options.sleepTimerMinutes <= 0) "Off" else "${options.sleepTimerMinutes} min") { cycleSleep() })
+                    if (phone != null && supportsPictureInPicture(phone)) {
+                        add(item("Picture in picture", TvIcons.SmallWindow) { enterPictureInPicture(phone) })
+                    }
+                    add(item("Home", TvIcons.Home) {
+                        pipIfHome()
+                        onOpenHome()
+                    })
+                    add(item("Search", TvIcons.Search, onOpenSearch))
+                },
+                onClose = { close() },
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+        }
+
+        if (!touch && panel == LivePanel.Options && current != null) {
             OptionsBar(
                 channel = current,
                 nn = nn,
@@ -1178,21 +1333,13 @@ fun LiveTvScreen(
                     bannerTick++
                 },
                 onReturnToLive = onReturnToLive,
-                onFavorite = {
-                    val adding = current.id !in favorites
-                    onToggleFavorite(current)
-                    showToast(if (adding) "Added ${current.name} to favorites" else "Removed ${current.name} from favorites")
-                },
+                onFavorite = { toggleFavorite(current) },
                 onReplay = { panel = LivePanel.Replay },
                 onTracks = { panel = LivePanel.Tracks },
                 transparency = options.infoTransparency,
                 backSec = options.barBackSec,
                 forwardSec = options.barForwardSec,
-                multiLabel = when (options.multiviewSlots.coerceIn(2, 4)) {
-                    3 -> "Three channels"
-                    4 -> "Four channels"
-                    else -> "Two channels"
-                },
+                multiLabel = multiLabel(options.multiviewSlots),
                 sleepLabel = if (options.sleepTimerMinutes <= 0) "Sleep" else "Sleep ${options.sleepTimerMinutes} min",
                 onSleep = { cycleSleep() },
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -1205,6 +1352,25 @@ fun LiveTvScreen(
             exit = slideOutHorizontally { -it } + fadeOut(),
             modifier = Modifier.align(Alignment.CenterStart)
         ) {
+            if (touch) {
+                TouchChannelList(
+                    channels = channels,
+                    currentIndex = index,
+                    favorites = favorites,
+                    recents = recents,
+                    guide = guide,
+                    group = group,
+                    onGroupChange = onGroupChange,
+                    pinnedGroups = pinnedGroups,
+                    onTogglePin = onTogglePin,
+                    onPick = {
+                        close()
+                        tune(it)
+                    },
+                    onClose = { close() }
+                )
+                return@AnimatedVisibility
+            }
             ChannelListPanel(
                 channels = channels,
                 currentIndex = index,
@@ -1251,6 +1417,13 @@ fun LiveTvScreen(
             )
         }
     }
+}
+
+/** The button that opens several channels at once, named after how many the viewer chose. */
+private fun multiLabel(slots: Int): String = when (slots.coerceIn(2, 4)) {
+    3 -> "Three channels"
+    4 -> "Four channels"
+    else -> "Two channels"
 }
 
 /** Pause and skip for a replay. Left and right on the remote use the skip distances, not these. */
@@ -1317,9 +1490,10 @@ private fun ChannelBanner(
     transparency: Int
 ) {
     val now = nn?.now
+    val touch = LocalTouch.current
     Column(
         Modifier
-            .padding(start = 40.dp, bottom = if (replaying) 136.dp else 28.dp, end = 40.dp)
+            .then(if (touch) Modifier.padding(16.dp) else Modifier.padding(start = 40.dp, bottom = if (replaying) 136.dp else 28.dp, end = 40.dp))
             .widthIn(max = 540.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(withInfoTransparency(Tv.Scrim, transparency))
@@ -1352,6 +1526,8 @@ private fun ChannelBanner(
                 }
             }
         }
+        // The rest names remote keys.
+        if (touch) return@Column
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
         Spacer(Modifier.height(9.dp))
@@ -1683,7 +1859,7 @@ private fun ReplayPanel(channel: LiveChannel, now: Program?, onPick: (Program) -
         withFrameNanos { }
         runCatching { first.requestFocus() }
     }
-    SidePanel("Watch from the start", modifier.width(360.dp)) {
+    SidePanel("Watch from the start", modifier.width(360.dp).then(if (LocalTouch.current) Modifier.keepTaps() else Modifier)) {
         if (items.isEmpty()) {
             Text(
                 "There is nothing to replay on this channel yet.",

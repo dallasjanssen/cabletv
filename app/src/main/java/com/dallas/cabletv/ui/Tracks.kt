@@ -91,7 +91,14 @@ fun TrackPanel(
         tick++
     }
 
-    SidePanel("Audio and captions", modifier.width(340.dp)) {
+    val touch = LocalTouch.current
+    // A row from Settings, given a finger's height on a phone.
+    @Composable
+    fun Tall(row: @Composable () -> Unit) {
+        if (touch) Box(Modifier.heightIn(min = TouchTarget), propagateMinConstraints = true) { row() } else row()
+    }
+
+    SidePanel("Audio and captions", modifier.width(340.dp).then(if (touch) Modifier.keepTaps() else Modifier)) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
             item { SectionLabel("Audio", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 6.dp)) }
             if (audio.size <= 1) {
@@ -115,13 +122,17 @@ fun TrackPanel(
             if (subtitleStyle != null && onSubtitleStyle != null) {
                 item { SectionLabel("Subtitle style", Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp)) }
                 item {
-                    CycleRow("Size", subtitleStyle.size.label) {
-                        onSubtitleStyle(subtitleStyle.copy(size = subtitleStyle.size.next()))
+                    Tall {
+                        CycleRow("Size", subtitleStyle.size.label) {
+                            onSubtitleStyle(subtitleStyle.copy(size = subtitleStyle.size.next()))
+                        }
                     }
                 }
                 item {
-                    CycleRow("Background", subtitleStyle.look.label) {
-                        onSubtitleStyle(subtitleStyle.copy(look = subtitleStyle.look.next()))
+                    Tall {
+                        CycleRow("Background", subtitleStyle.look.label) {
+                            onSubtitleStyle(subtitleStyle.copy(look = subtitleStyle.look.next()))
+                        }
                     }
                 }
             }
@@ -130,13 +141,14 @@ fun TrackPanel(
             item { ChoiceRow("Fill screen", resizeMode == AspectRatioFrameLayout.RESIZE_MODE_FILL) { onResize(AspectRatioFrameLayout.RESIZE_MODE_FILL) } }
             item { ChoiceRow("Zoom", resizeMode == AspectRatioFrameLayout.RESIZE_MODE_ZOOM) { onResize(AspectRatioFrameLayout.RESIZE_MODE_ZOOM) } }
         }
+        if (touch) PillButton("Done", onClose, modifier = Modifier.padding(horizontal = 24.dp).padding(top = 10.dp).fillMaxWidth())
     }
 }
 
 /** A row in a list of options. The chosen one has an amber check. */
 @Composable
 fun ChoiceRow(label: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Focusable(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = 42.dp), shape = RoundedCornerShape(9.dp), contentAlignment = Alignment.CenterStart) {
+    Focusable(onClick = onClick, modifier = modifier.fillMaxWidth().heightIn(min = tapHeight(42.dp)), shape = RoundedCornerShape(9.dp), contentAlignment = Alignment.CenterStart) {
         Row(Modifier.padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(label, style = TvType.BodyStrong, modifier = Modifier.weight(1f), maxLines = 1)
             if (selected) Icon(TvIcons.Check, contentDescription = "Selected", tint = if (LocalFocused.current) Tv.FocusInk else Tv.Accent, modifier = Modifier.size(18.dp))
