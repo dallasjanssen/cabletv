@@ -55,4 +55,25 @@ class BrowseJsonTest {
         assertEquals(listOf("b"), BrowseJson.libraryPage(items, offset = 1, limit = 1).map { it.name })
         assertEquals(listOf("a"), BrowseJson.libraryPage(items, offset = -5, limit = 0).map { it.name })
     }
+
+    @Test
+    fun aPosterGoesOutWithoutItsTokenAndNotAtAllWithALogin() {
+        assertEquals(
+            "http://jf:8096/Items/1/Images/Primary?maxHeight=480",
+            BrowseJson.phoneImage("http://jf:8096/Items/1/Images/Primary?maxHeight=480&api_key=secret")
+        )
+        assertEquals("https://image.example/a.jpg", BrowseJson.phoneImage("https://image.example/a.jpg"))
+        assertEquals(null, BrowseJson.phoneImage("http://tv/movie/user/pass/1.jpg"))
+        assertEquals(null, BrowseJson.phoneImage("http://tv/a.jpg?username=u&password=p"))
+        assertEquals(null, BrowseJson.phoneImage("http://user:pass@tv/a.jpg"))
+        assertEquals(null, BrowseJson.phoneImage(""))
+    }
+
+    @Test
+    fun aLockedTitleSendsNoPoster() {
+        val item = vod("a").copy(posterUrl = "https://image.example/a.jpg")
+        assertEquals("https://image.example/a.jpg", BrowseJson.title(item, locked = false).getString("image"))
+        assertFalse(BrowseJson.title(item, locked = true).has("image"))
+        assertFalse(BrowseJson.title(vod("b"), locked = false).has("image"))
+    }
 }

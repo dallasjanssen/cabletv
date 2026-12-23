@@ -46,6 +46,17 @@ class TvSessionTest {
     }
 
     @Test
+    fun aTvThatMovedIsTriedAtItsNewAddress() = blocking {
+        val server = tvServer()
+        val fp = com.dallas.cabletv.data.companion.CompanionProtocol.toHex(fingerprint)
+        val old = PairedTv("t", "Den TV", fp, "127.0.0.1", 1)
+        val s = TvSession(old, server.connector(fingerprint), "Pixel", 1, scope, latest = { old.copy(port = server.port) })
+        s.start()
+        assertTrue(s.status.first { it is SessionStatus.Online } is SessionStatus.Online)
+        s.stop()
+    }
+
+    @Test
     fun goesOnlineAndKnowsWhatIsPlaying() = blocking {
         val s = session(tvServer())
         s.start()

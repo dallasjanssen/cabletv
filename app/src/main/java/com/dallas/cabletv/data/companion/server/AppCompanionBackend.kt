@@ -94,11 +94,21 @@ class AppCompanionBackend(
     }
 
     override fun favorites(): JSONArray {
-        val channels = main.call { hooks.channels() }
-        val ids = profileStore.profiles().flatMap { p ->
+        val (channels, active) = main.call { hooks.channels() to hooks.favorites() }
+        val everyone = profileStore.profiles().flatMap { p ->
             runCatching { UserStateStore(context, p.id).favorites() }.getOrDefault(emptySet())
         }.toSet()
-        return CompanionJson.favoritesJson(CompanionJson.favoriteEntries(channels, ids))
+        return CompanionJson.favoritesJson(CompanionJson.favoriteEntries(channels, everyone + active, active))
+    }
+
+    override fun setFavorite(channelId: String, on: Boolean): JSONArray {
+        // One step on the main thread, where the TV's own favorite button works too, so neither can
+        // write an older list over the other's change.
+        main.call {
+            CompanionJson.checkFavorite(hooks.channels(), channelId, on)
+            hooks.setFavorite(channelId, on)
+        }
+        return favorites()
     }
 
     override fun settings(): JSONObject = main.call { CompanionJson.settingsJson(view()) }

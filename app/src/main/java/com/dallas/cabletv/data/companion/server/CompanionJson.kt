@@ -9,8 +9,11 @@ import com.dallas.cabletv.data.nowPlayingJson
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** One favorite channel as `get_favorites` lists it. [number] is 0 when the channel has none. */
-data class FavoriteEntry(val id: String, val name: String, val number: Int, val logo: String?)
+/**
+ * One favorite channel as `get_favorites` lists it. [number] is 0 when the channel has none.
+ * [active] is false when only other profiles on the TV have it as a favorite.
+ */
+data class FavoriteEntry(val id: String, val name: String, val number: Int, val logo: String?, val active: Boolean = true)
 
 /** What `get_settings` reports, gathered by the app. */
 data class SettingsView(
@@ -49,20 +52,39 @@ object CompanionJson {
 
     /**
      * The favorites that are in [channels], one entry per channel. Sorted the way Home Assistant's
-     * favorites are: by channel number with unnumbered channels last, then by name.
+     * favorites are: by channel number with unnumbered channels last, then by name. [favoriteIds]
+     * are every profile's, and [activeIds] the active profile's own.
      */
-    fun favoriteEntries(channels: List<LiveChannel>, favoriteIds: Set<String>): List<FavoriteEntry> =
+    fun favoriteEntries(
+        channels: List<LiveChannel>,
+        favoriteIds: Set<String>,
+        activeIds: Set<String> = favoriteIds
+    ): List<FavoriteEntry> =
         channels.asSequence()
             .filter { it.id in favoriteIds && it.name.isNotBlank() }
             .distinctBy { it.id }
-            .map { FavoriteEntry(it.id, it.name.trim(), it.number.coerceAtLeast(0), it.logo?.takeIf { logo -> logo.isNotBlank() }) }
+            .map {
+                FavoriteEntry(it.id, it.name.trim(), it.number.coerceAtLeast(0), it.logo?.takeIf { logo -> logo.isNotBlank() }, it.id in activeIds)
+            }
             .sortedWith(compareBy<FavoriteEntry>({ it.number <= 0 }, { it.number }, { it.name.lowercase() }))
             .toList()
+
+    /**
+     * Refuses a favorite the TV cannot show: only a channel in [channels], the list after hiding, can
+     * be added. Any id can be removed, so a favorite whose channel is gone can still be cleared.
+     */
+    fun checkFavorite(channels: List<LiveChannel>, channelId: String, on: Boolean) {
+        if (!on || channels.any { it.id == channelId }) return
+        if (channels.isEmpty()) {
+            throw CompanionException(CompanionProtocol.Errors.BUSY, "The TV has no channels loaded yet. Try again in a moment.")
+        }
+        throw CompanionException(CompanionProtocol.Errors.INVALID, "That channel is not in the TV's channel list.")
+    }
 
     fun favoritesJson(entries: List<FavoriteEntry>): JSONArray {
         val list = JSONArray()
         entries.forEach { f ->
-            val item = JSONObject().put("id", f.id).put("name", f.name).put("number", f.number)
+            val item = JSONObject().put("id", f.id).put("name", f.name).put("number", f.number).put("active", f.active)
             f.logo?.let { item.put("logo", it) }
             list.put(item)
         }

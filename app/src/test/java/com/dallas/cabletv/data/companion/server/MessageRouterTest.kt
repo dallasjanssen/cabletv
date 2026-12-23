@@ -2,6 +2,9 @@ package com.dallas.cabletv.data.companion.server
 
 import com.dallas.cabletv.data.companion.CompanionProtocol
 import com.dallas.cabletv.data.companion.CompanionProtocol.Errors
+import com.dallas.cabletv.data.companion.client.CompanionRequests
+import com.dallas.cabletv.data.companion.client.ReplyMatcher
+import com.dallas.cabletv.data.companion.client.TitleItem
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -19,7 +22,9 @@ private class FakeBackend : CompanionBackend {
     var pin: String? = null
     val keys = mutableListOf<Int>()
     val links = mutableListOf<String>()
+    val titles = mutableListOf<String>()
     var failWith: CompanionException? = null
+    val favoriteChanges = mutableListOf<Pair<String, Boolean>>()
 
     override fun isPaired(fingerprint: String) = paired.any { it.fingerprint == fingerprint }
     override fun addPaired(phone: PairedPhone) { paired += phone }
@@ -29,6 +34,11 @@ private class FakeBackend : CompanionBackend {
     override fun pressKey(code: Int) { failWith?.let { throw it }; keys += code }
     override fun openLink(link: String) { links += link }
     override fun favorites(): JSONArray = JSONArray().put(JSONObject().put("id", "1").put("name", "ESPN").put("number", 206))
+    override fun setFavorite(channelId: String, on: Boolean): JSONArray {
+        failWith?.let { throw it }
+        favoriteChanges += channelId to on
+        return favorites()
+    }
     override fun settings(): JSONObject = JSONObject().put("pin_set", pin != null)
     override fun putSettings(settings: JSONObject) = PutResult(listOf("Saved."), settings)
     override fun exportSync(sections: List<String>): JSONObject = JSONObject().put("format", 1).put("sections", JSONObject())
@@ -39,7 +49,10 @@ private class FakeBackend : CompanionBackend {
         GridView(JSONArray(), group, startMs, startMs, 0, JSONArray())
     override fun search(query: String) = SearchView(JSONArray(), JSONArray())
     override fun library(movies: Boolean, offset: Int, limit: Int) = LibraryView(JSONArray(), 0)
-    override fun openTitle(source: String, mediaType: String, id: String) = false
+    override fun openTitle(source: String, mediaType: String, id: String): Boolean {
+        titles += id
+        return id == "tt42"
+    }
     override fun lineup(): JSONObject = JSONObject().put("lineup_channels", 7).put("key_set", true)
     override fun putLineup(csv: String?, builtin: Boolean): List<String> = listOf("Lineup saved.")
     override fun putLineupKey(key: String?, model: String?): List<String> = listOf("OpenRouter key saved.")
@@ -83,6 +96,18 @@ class MessageRouterTest {
         assertEquals(2, send("ping").getInt("re"))
     }
 
+    /** The request number goes in `id` when a message is sent, so the title needs a field of its own. */
+    @Test
+    fun aTitleKeepsItsIdWhenTheRequestIsNumbered() {
+        pairPhone()
+        val item = TitleItem(id = "tt42", source = "jellyfin", mediaType = "Movie", name = "A film", year = 2020, locked = false)
+        val message = CompanionRequests.openTitle(item)
+        ReplyMatcher().prepare(message)
+        val reply = router.handle(conn, message)
+        assertEquals("ok", reply.getString("type"))
+        assertEquals(listOf("tt42"), backend.titles)
+    }
+
     @Test
     fun aMessageWithoutAnIdGetsAReplyWithoutRe() {
         val reply = router.handle(conn, JSONObject().put("type", "ping"))
@@ -92,7 +117,7 @@ class MessageRouterTest {
 
     @Test
     fun beforePairingOnlyTheFourOpeningMessagesWork() {
-        for (type in listOf("get_state", "key", "open", "get_favorites", "get_settings", "put_settings", "export_sync", "import_sync", "get_lineup", "put_lineup", "put_lineup_key", "build_lineup", "nonsense")) {
+        for (type in listOf("get_state", "key", "open", "get_favorites", "set_favorite", "get_settings", "put_settings", "export_sync", "import_sync", "get_lineup", "put_lineup", "put_lineup_key", "build_lineup", "nonsense")) {
             val reply = send(type)
             assertError(Errors.NOT_PAIRED, reply)
         }
@@ -317,6 +342,45 @@ class MessageRouterTest {
         assertEquals("saved", reply.getString("type"))
         assertEquals("Lineup saved.", reply.getJSONArray("messages").getString(0))
         assertEquals(7, reply.getJSONObject("lineup").getInt("lineup_channels"))
+    }
+
+    @Test
+    fun welcomeSaysThatFavoritesCanBeSet() {
+        pairPhone()
+        val features = send("hello").getJSONArray("features")
+        assertEquals(listOf("set_favorite"), (0 until features.length()).map { features.getString(it) })
+    }
+
+    @Test
+    fun setFavoriteAnswersTheListAndNeedsNoPin() {
+        pairPhone()
+        backend.pin = "1234"
+        val reply = send("set_favorite", "channel_id" to "7", "favorite" to true)
+        assertEquals("favorites", reply.getString("type"))
+        assertEquals("1", reply.getJSONArray("favorites").getJSONObject(0).getString("id"))
+        send("set_favorite", "channel_id" to "7", "favorite" to false)
+        assertEquals(listOf("7" to true, "7" to false), backend.favoriteChanges)
+    }
+
+    @Test
+    fun setFavoriteNeedsAChannelAndAYesOrNo() {
+        pairPhone()
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "favorite" to true))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to " ", "favorite" to true))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to "7"))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to "7", "favorite" to "maybe"))
+        assertTrue(backend.favoriteChanges.isEmpty())
+        backend.failWith = CompanionException(Errors.INVALID, "That channel is not in the TV's channel list.")
+        assertError(Errors.INVALID, send("set_favorite", "channel_id" to "gone", "favorite" to true))
+    }
+
+    @Test
+    fun theChannelSurvivesTheNumberingOfRequests() {
+        pairPhone()
+        val msg = com.dallas.cabletv.data.companion.client.CompanionRequests.setFavorite("abc", true)
+        com.dallas.cabletv.data.companion.client.ReplyMatcher().prepare(msg)
+        assertEquals("favorites", router.handle(conn, msg).getString("type"))
+        assertEquals(listOf("abc" to true), backend.favoriteChanges)
     }
 
     @Test

@@ -62,6 +62,13 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         return added
     }
 
+    /** Makes a channel a favorite, or stops it being one. Does nothing when it already is so. */
+    fun setFavorite(channelId: String, on: Boolean) {
+        val before = favorites()
+        val after = withFavorite(before, channelId, on)
+        if (after != before) prefs.edit().putStringSet(K_FAV, HashSet(after)).apply()
+    }
+
     /** Replaces the favorites with [ids]. Used when sync copies another TV's favorites. */
     fun replaceFavorites(ids: Set<String>) {
         prefs.edit().putStringSet(K_FAV, HashSet(ids)).apply()
@@ -291,6 +298,10 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         const val MAX_RECENT = 20
     }
 }
+
+/** [ids] with [channelId] in it when [on], and without it otherwise. */
+fun withFavorite(ids: Set<String>, channelId: String, on: Boolean): Set<String> =
+    if (on) ids + channelId else ids - channelId
 
 /** The most recent episode played for one show. [source] and [seriesId] name the show. */
 data class SeriesProgress(

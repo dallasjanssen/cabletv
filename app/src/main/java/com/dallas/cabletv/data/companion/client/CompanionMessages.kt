@@ -26,6 +26,10 @@ object CompanionRequests {
 
     fun getFavorites(): JSONObject = JSONObject().put("type", Types.GET_FAVORITES)
 
+    /** Makes a channel a favorite of the profile active on the TV, or stops it being one. */
+    fun setFavorite(channelId: String, on: Boolean): JSONObject =
+        JSONObject().put("type", Types.SET_FAVORITE).put("channel_id", channelId).put("favorite", on)
+
     fun getSettings(pin: String?): JSONObject = withPin(JSONObject().put("type", Types.GET_SETTINGS), pin)
 
     fun putSettings(pin: String?, settings: JSONObject): JSONObject =
@@ -90,7 +94,7 @@ object CompanionRequests {
             .put("type", Types.OPEN_TITLE)
             .put("source", item.source)
             .put("media_type", item.mediaType)
-            .put("id", item.id)
+            .put("title_id", item.id)
 
     private fun withPin(message: JSONObject, pin: String?): JSONObject {
         if (!pin.isNullOrEmpty()) message.put("pin", pin)
@@ -111,8 +115,12 @@ data class Welcome(
     val tvId: String,
     val appBuild: Int,
     val pinSet: Boolean,
-    val protocol: Int
+    val protocol: Int,
+    /** What the TV can do beyond the first version, from CompanionProtocol.Features. Empty for an older TV. */
+    val features: Set<String> = emptySet()
 ) {
+    val canSetFavorites: Boolean get() = CompanionProtocol.Features.SET_FAVORITE in features
+
     companion object {
         fun fromJson(o: JSONObject) = Welcome(
             paired = o.optBoolean("paired", false),
@@ -120,7 +128,8 @@ data class Welcome(
             tvId = o.optString("tv_id"),
             appBuild = o.optInt("app_build", 0),
             pinSet = o.optBoolean("pin_set", false),
-            protocol = o.optInt("protocol", 1)
+            protocol = o.optInt("protocol", 1),
+            features = o.optJSONArray("features").strings().toSet()
         )
     }
 }
@@ -153,8 +162,11 @@ data class TvState(
     }
 }
 
-/** A favorite channel from get_favorites. [number] is 0 when the TV does not know it. */
-data class Favorite(val id: String, val name: String, val number: Int, val logo: String?) {
+/**
+ * A favorite channel from get_favorites. [number] is 0 when the TV does not know it. [active] is
+ * false when only other profiles on the TV have it. An older TV does not say, and it reads as true.
+ */
+data class Favorite(val id: String, val name: String, val number: Int, val logo: String?, val active: Boolean = true) {
     companion object {
         /** The favorites in a `favorites` reply. Entries without an id are skipped. */
         fun listFrom(reply: JSONObject): List<Favorite> {
@@ -164,7 +176,7 @@ data class Favorite(val id: String, val name: String, val number: Int, val logo:
                 val o = array.optJSONObject(i) ?: continue
                 val id = o.optString("id")
                 if (id.isBlank()) continue
-                out.add(Favorite(id, o.optString("name").ifBlank { id }, o.optInt("number", 0), o.text("logo")))
+                out.add(Favorite(id, o.optString("name").ifBlank { id }, o.optInt("number", 0), o.text("logo"), o.optBoolean("active", true)))
             }
             return out
         }

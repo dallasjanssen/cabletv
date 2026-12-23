@@ -5,19 +5,36 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.data.EpgCache
 import com.dallas.cabletv.data.GuideSelection
@@ -58,7 +75,7 @@ internal fun typedQuery(query: String, key: String): String = when (key) {
  * Finds channels by name or number, shows that are on now, and movies and shows from the provider
  * and Jellyfin. The keyboard is part of the screen, so the system keyboard never covers the results.
  * A connected keyboard types straight into the search too. Holding OK on a channel, or pressing and
- * holding it, adds it to favorites or removes it.
+ * holding it, adds it to favorites or removes it. A phone gets a text field and its own keyboard instead.
  */
 @Composable
 fun SearchScreen(
@@ -66,6 +83,8 @@ fun SearchScreen(
     query: String,
     /** Applies one key ("a", "del", "clear") to the newest search text. Not a whole new string, so fast keys are not lost. */
     onType: (String) -> Unit,
+    /** Replaces the search text. Used by the text field on a phone. */
+    onQuery: (String) -> Unit,
     channels: List<LiveChannel>,
     favorites: Set<String>,
     /** Whose favorites these are. */
@@ -186,22 +205,24 @@ fun SearchScreen(
                 }
             }
         }
+        val touch = LocalTouch.current
+        val shelfSide = if (touch) side else 8.dp
         val results: @Composable (Modifier) -> Unit = { mod ->
-            LazyColumn(mod, contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(mod, contentPadding = PaddingValues(top = if (touch) 14.dp else 0.dp, bottom = 24.dp)) {
                 if (q.isEmpty()) {
                     item(key = "intro") {
-                        Column(Modifier.padding(start = 8.dp, end = side, top = 14.dp, bottom = 6.dp)) {
+                        Column(Modifier.padding(start = shelfSide, end = side, top = if (touch) 0.dp else 14.dp, bottom = if (touch) 14.dp else 6.dp)) {
                             Text("Find a channel, movie or show", style = TvType.Headline)
                             Spacer(Modifier.height(6.dp))
-                            Text("Results show up here as you type. Search by channel name or number, or the name of a show. Press and hold a channel to add it to your favorites.", style = TvType.Body, color = Tv.Ink2, modifier = Modifier.widthIn(max = 460.dp))
+                            Text("Results show up here as you type. Search by channel name or number, or the name of a show. ${if (touch) "Hold" else "Press and hold"} a channel to add it to your favorites.", style = TvType.Body, color = Tv.Ink2, modifier = Modifier.widthIn(max = 460.dp))
                         }
                     }
                     if (favs.isNotEmpty()) {
-                        item(key = "favorites") { Shelf("Your favorite channels", 8.dp) { items(favs, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
+                        item(key = "favorites") { Shelf("Your favorite channels", shelfSide) { items(favs, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
                     }
                 } else if (matchChannels.isEmpty() && matchShows.isEmpty() && matchVod.isEmpty()) {
                     item(key = "status") {
-                        Column(Modifier.padding(start = 8.dp, end = side, top = 14.dp)) {
+                        Column(Modifier.padding(start = shelfSide, end = side, top = if (touch) 0.dp else 14.dp)) {
                             if (localPending || onlinePending) {
                                 Text("Searching", style = TvType.Headline)
                             } else {
@@ -213,11 +234,11 @@ fun SearchScreen(
                     }
                 } else {
                     if (matchChannels.isNotEmpty()) {
-                        item(key = "channels") { Shelf("Channels", 8.dp) { items(matchChannels, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
+                        item(key = "channels") { Shelf("Channels", shelfSide) { items(matchChannels, key = { it.id }) { ch -> ChannelCard(ch, guide.nowNext(ch)?.now, ch.id in favorites, { onPlayChannel(ch) }, onHold = { holdChannel(ch) }) } } }
                     }
                     if (matchShows.isNotEmpty()) {
                         item(key = "shows") {
-                            Shelf("Shows", 8.dp) {
+                            Shelf("Shows", shelfSide) {
                                 items(matchShows, key = { (ch, program) -> showKeyOf(ch, program) }) { (ch, program) ->
                                     val shown = if (isOnNow(program)) program else program.copy(title = "${program.title} · ${formatTime(program.start)}")
                                     ChannelCard(ch, shown, ch.id in favorites, onHold = { holdChannel(ch) }, onClick = {
@@ -229,7 +250,7 @@ fun SearchScreen(
                         }
                     }
                     if (matchVod.isNotEmpty()) {
-                        item(key = "vod") { Shelf("Movies and shows", 8.dp) { items(matchVod, key = ::vodKeyOf) { v -> PosterCard(v, onClick = { onOpenVod(v) }) } } }
+                        item(key = "vod") { Shelf("Movies and shows", shelfSide) { items(matchVod, key = ::vodKeyOf) { v -> PosterCard(v, onClick = { onOpenVod(v) }) } } }
                     }
                 }
                 if (q.isNotEmpty() && catalogLoading) {
@@ -238,7 +259,7 @@ fun SearchScreen(
                             "Still loading movies and shows from your provider.",
                             style = TvType.Small,
                             color = Tv.Ink3,
-                            modifier = Modifier.padding(start = 8.dp, end = side, top = 10.dp)
+                            modifier = Modifier.padding(start = shelfSide, end = side, top = 10.dp)
                         )
                     }
                 }
@@ -266,7 +287,22 @@ fun SearchScreen(
             }
         }
 
-        if (narrow) {
+        if (touch) {
+            Column(Modifier.fillMaxSize().padding(top = underTabs(60.dp))) {
+                val focus = LocalFocusManager.current
+                SearchField(query, onQuery, Modifier.padding(horizontal = side))
+                // Moving the results, up or sideways, puts the keyboard away so they can be seen.
+                val hideKeyboard = remember(focus) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source == NestedScrollSource.UserInput) focus.clearFocus()
+                            return Offset.Zero
+                        }
+                    }
+                }
+                results(Modifier.weight(1f).fillMaxWidth().nestedScroll(hideKeyboard))
+            }
+        } else if (narrow) {
             Column(Modifier.fillMaxSize().padding(top = 60.dp).then(typing)) {
                 Box(Modifier.padding(horizontal = side)) { keyboard() }
                 results(Modifier.weight(1f).padding(start = side - 8.dp))
@@ -277,6 +313,73 @@ fun SearchScreen(
                 Spacer(Modifier.width(16.dp))
                 results(Modifier.weight(1f).fillMaxHeight())
             }
+        }
+    }
+}
+
+/**
+ * The search box on a phone. With nothing typed yet the keyboard opens by itself. Its search key only
+ * puts the keyboard away, because results already follow the typing.
+ */
+@Composable
+private fun SearchField(query: String, onQuery: (String) -> Unit, modifier: Modifier = Modifier) {
+    val input = remember { FocusRequester() }
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    // The field keeps the cursor. A search left earlier starts with the cursor at its end.
+    var field by remember { mutableStateOf(TextFieldValue(query, TextRange(query.length))) }
+    LaunchedEffect(query) {
+        if (field.text != query) field = TextFieldValue(query, TextRange(query.length))
+    }
+    LaunchedEffect(Unit) {
+        if (query.isNotEmpty()) return@LaunchedEffect
+        withFrameNanos { }
+        if (runCatching { input.requestFocus() }.isSuccess) keyboard?.show()
+    }
+    Row(
+        modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(14.dp)).background(Tv.Surface2).padding(start = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(TvIcons.Search, contentDescription = null, tint = Tv.Ink3, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(10.dp))
+        BasicTextField(
+            value = field,
+            onValueChange = { new ->
+                if (new.text.length <= MAX_QUERY) {
+                    field = new
+                    if (new.text != query) onQuery(new.text)
+                }
+            },
+            singleLine = true,
+            textStyle = TvType.Section.copy(color = Tv.Ink),
+            cursorBrush = SolidColor(Tv.Accent),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+            modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(input).semantics { contentDescription = "Search" },
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterStart) {
+                    if (field.text.isEmpty()) Text("Channels, movies and shows", style = TvType.Body, color = Tv.Ink3, maxLines = 1)
+                    inner()
+                }
+            }
+        )
+        if (field.text.isNotEmpty()) {
+            Focusable(
+                onClick = {
+                    field = TextFieldValue("")
+                    onQuery("")
+                    input.requestFocus()
+                    keyboard?.show()
+                },
+                modifier = Modifier.size(TouchTarget),
+                shape = CircleShape,
+                contentAlignment = Alignment.Center
+            ) {
+                // The plus turned an eighth of a turn is a cross.
+                Icon(TvIcons.Plus, contentDescription = "Clear", tint = Tv.Ink2, modifier = Modifier.size(20.dp).rotate(45f))
+            }
+        } else {
+            Spacer(Modifier.width(14.dp))
         }
     }
 }

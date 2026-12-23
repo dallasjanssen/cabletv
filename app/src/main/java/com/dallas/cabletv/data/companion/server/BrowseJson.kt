@@ -5,6 +5,7 @@ import com.dallas.cabletv.data.NowNext
 import com.dallas.cabletv.data.Program
 import com.dallas.cabletv.data.SearchMatcher
 import com.dallas.cabletv.data.VodItem
+import com.dallas.cabletv.data.maskStreamUrl
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -55,7 +56,19 @@ object BrowseJson {
             .put("name", item.name)
             .put("locked", locked)
         item.year?.let { json.put("year", it) }
+        if (!locked) phoneImage(item.posterUrl)?.let { json.put("image", it) }
         return json
+    }
+
+    /**
+     * A poster address that is safe to send without the PIN, or null. The Jellyfin token is taken out,
+     * because Jellyfin serves pictures without it. An address that still carries a login is not sent.
+     */
+    fun phoneImage(url: String): String? {
+        if (!url.startsWith("http://", ignoreCase = true) && !url.startsWith("https://", ignoreCase = true)) return null
+        val query = url.substringAfter('?', "").split('&').filter { it.isNotEmpty() && !it.startsWith("api_key=", ignoreCase = true) }
+        val clean = url.substringBefore('?') + if (query.isEmpty()) "" else "?" + query.joinToString("&")
+        return clean.takeIf { maskStreamUrl(it) == it && '@' !in it.substringAfter("://").substringBefore('/') }
     }
 
     /**

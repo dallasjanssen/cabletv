@@ -59,7 +59,14 @@ interface CompanionBackend {
     /** Hands a cabletv: link to the app, the way a link from Home Assistant is handled. */
     fun openLink(link: String)
 
+    /** The favorites of every profile, each marked with whether the active profile has it. */
     fun favorites(): JSONArray
+
+    /**
+     * Makes a channel a favorite of the active profile, or stops it being one, and returns the same
+     * list as [favorites]. Asking for what is already so changes nothing.
+     */
+    fun setFavorite(channelId: String, on: Boolean): JSONArray
 
     fun settings(): JSONObject
     fun putSettings(settings: JSONObject): PutResult

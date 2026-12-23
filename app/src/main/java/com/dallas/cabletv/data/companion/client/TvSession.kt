@@ -32,14 +32,16 @@ sealed interface SessionStatus {
 /**
  * Keeps a connection to one paired TV for as long as its screen is open: connects, follows the
  * TV's state, and reconnects with a growing wait when the connection drops. Stop it when the
- * screen closes. [connector] and the name are passed in so tests can use a plain socket.
+ * screen closes. [connector] and the name are passed in so tests can use a plain socket. [latest] is
+ * read before every try, so a TV that was found at a new address is reached there.
  */
 class TvSession(
     private val tv: PairedTv,
     private val connector: LinkConnector,
     private val phoneName: String,
     private val appBuild: Int,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val latest: () -> PairedTv = { tv }
 ) : TvRequester {
     private val _status = MutableStateFlow<SessionStatus>(SessionStatus.Connecting)
     val status: StateFlow<SessionStatus> = _status
@@ -77,7 +79,8 @@ class TvSession(
         var attempt = 0
         while (scope.isActive) {
             _status.value = SessionStatus.Connecting
-            val c = TvConnection(tv.host, tv.port, tv.name, tv.fingerprintBytes(), connector, phoneName, appBuild)
+            val at = latest()
+            val c = TvConnection(at.host, at.port, tv.name, tv.fingerprintBytes(), connector, phoneName, appBuild)
             try {
                 val welcome = c.open()
                 if (!welcome.paired) {

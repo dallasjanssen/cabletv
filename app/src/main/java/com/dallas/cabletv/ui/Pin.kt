@@ -4,9 +4,12 @@ import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -18,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -59,7 +63,9 @@ fun PinPad(
     Box(
         Modifier
             .fillMaxSize()
-            .background(Color(0xD1050608))
+            .background(if (LocalTouch.current) Tv.Scrim else Color(0xD1050608))
+            // On a phone, taps beside the keys must not reach the screen behind the pad.
+            .then(if (LocalTouch.current) Modifier.pointerInput(Unit) { detectTapGestures { } } else Modifier)
             .onPreviewKeyEvent { ev ->
                 if (ev.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (val code = ev.nativeKeyEvent.keyCode) {
@@ -81,6 +87,10 @@ fun PinPad(
             },
         contentAlignment = Alignment.Center
     ) {
+        if (LocalTouch.current) {
+            TouchPinPad(title, subtitle, digits.length) { press(it) }
+            return@Box
+        }
         Column(Modifier.trapFocus().width(340.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title, style = TvType.Headline, textAlign = TextAlign.Center)
             Spacer(Modifier.height(6.dp))
@@ -125,6 +135,75 @@ fun PinPad(
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+/** The pad for fingers: larger keys, with the title above them, or beside them when the phone is sideways. */
+@Composable
+private fun TouchPinPad(title: String, subtitle: String, entered: Int, onKey: (String) -> Unit) {
+    val heading: @Composable () -> Unit = {
+        Column(Modifier.widthIn(max = 300.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, style = TvType.Headline, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, style = TvType.Body, color = Tv.Ink2, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                repeat(4) { i ->
+                    val on = i < entered
+                    Box(
+                        Modifier
+                            .size(16.dp)
+                            .clip(CircleShape)
+                            .background(if (on) Tv.Accent else Color.Transparent)
+                            .border(2.dp, if (on) Tv.Accent else Tv.Ink3, CircleShape)
+                    )
+                }
+            }
+        }
+    }
+    val keys: @Composable (Boolean) -> Unit = { short ->
+        val gap = if (short) 8.dp else 12.dp
+        Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+            listOf(listOf("1", "2", "3"), listOf("4", "5", "6"), listOf("7", "8", "9"), listOf("cancel", "0", "del")).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                    row.forEach { key ->
+                        Focusable(
+                            onClick = { onKey(key) },
+                            modifier = Modifier.size(84.dp, if (short) 56.dp else 64.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (key.length > 1) Color.Transparent else Tv.Surface2,
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                when (key) {
+                                    "cancel" -> "Cancel"
+                                    "del" -> "Delete"
+                                    else -> key
+                                },
+                                style = if (key.length > 1) TvType.BodyStrong else TvType.Headline
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        // Sideways there is no height for the title and four rows of keys.
+        val short = maxHeight < 480.dp
+        Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(16.dp), contentAlignment = Alignment.Center) {
+            if (short) {
+                Row(horizontalArrangement = Arrangement.spacedBy(48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    heading()
+                    keys(true)
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(32.dp)) {
+                    heading()
+                    keys(false)
+                }
             }
         }
     }

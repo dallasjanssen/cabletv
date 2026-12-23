@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -20,6 +21,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.dallas.cabletv.data.cleanDisplayName
@@ -73,7 +76,10 @@ fun HomeScreen(
             if (runCatching { firstButton.requestFocus() }.isSuccess) focusedOnce = true
         }
     }
-    val dim by animateFloatAsState(if (inRows || !showPicture) 1f else 0f, tween(350), label = "dim")
+    val touch = LocalTouch.current
+    // Nothing has focus on a phone, so there the rows count as reached once the page has scrolled a little.
+    val scrolled by remember { derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 80 } }
+    val dim by animateFloatAsState(if (inRows || (touch && scrolled) || !showPicture) 1f else 0f, tween(350), label = "dim")
 
     TabScaffold(Tab.Home, nav, modifier = Modifier.onFocusChanged { screenHasFocus = it.hasFocus }) { narrow ->
         val side = gutter(narrow)
@@ -94,7 +100,8 @@ fun HomeScreen(
                 )
             )
         )
-        Box(Modifier.fillMaxSize().graphicsLayer { alpha = dim }.background(if (showPicture) Tv.Scrim else Tv.Bg))
+        // Upright on a phone the picture would sit behind the rows, so it stays dimmed.
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (touch && narrow) 1f else dim }.background(if (showPicture) Tv.Scrim else Tv.Bg))
 
         val favoriteChannels = remember(channels, favorites) { channels.filter { it.id in favorites } }
         val recentChannels = remember(channels, recents, current) {
@@ -103,12 +110,23 @@ fun HomeScreen(
 
         // The page moves a whole row at a time: the top section, or a row with its heading at the top.
         CompositionLocalProvider(LocalBringIntoViewSpec provides NoScroll) {
-            LazyColumn(Modifier.fillMaxSize().padding(top = 52.dp), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize().padding(top = underTabs(52.dp)), state = listState, contentPadding = PaddingValues(bottom = 24.dp)) {
                 item(key = "hero") {
+                    // The TV's top bar holds the profile. A phone has no top bar, so it sits here.
+                    if (touch) {
+                        Box(Modifier.fillMaxWidth().padding(end = side - 8.dp), contentAlignment = Alignment.TopEnd) {
+                            Focusable(
+                                onClick = nav.onProfile,
+                                modifier = Modifier.size(TouchTarget).semantics { contentDescription = "Profile, ${nav.profileName}" },
+                                shape = CircleShape,
+                                contentAlignment = Alignment.Center
+                            ) { Avatar(nav.profileName, Modifier.size(32.dp)) }
+                        }
+                    }
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .height(if (narrow) 220.dp else 244.dp)
+                            .then(if (touch) Modifier.heightIn(min = 172.dp) else Modifier.height(if (narrow) 220.dp else 244.dp))
                             .onFocusChanged {
                                 if (it.hasFocus) {
                                     inRows = false
@@ -142,7 +160,7 @@ fun HomeScreen(
                                     }
                                 }
                                 Spacer(Modifier.height(14.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ButtonRow {
                                     PillButton("Keep watching", onWatch, icon = TvIcons.Play, modifier = Modifier.focusRequester(firstButton))
                                     PillButton("Guide", onGuide, icon = TvIcons.Guide)
                                 }
@@ -160,7 +178,7 @@ fun HomeScreen(
                                     color = Tv.Ink2
                                 )
                                 Spacer(Modifier.height(14.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ButtonRow {
                                     if (!loadingChannels && channelError != null) {
                                         PillButton("Try again", onRetry, icon = TvIcons.Replay, modifier = Modifier.focusRequester(firstButton))
                                         PillButton("Settings", onSetUp, icon = TvIcons.Tv)
@@ -245,7 +263,11 @@ fun HomeScreen(
                 if (hasLive && favoriteChannels.isEmpty()) {
                     item(key = "tip") {
                         Text(
-                            "Tip: press OK while watching and choose Add to favorites. Favorites appear here and at the top of the guide.",
+                            if (touch) {
+                                "Tip: hold a channel in Search to add it to your favorites. Favorites appear here and at the top of the guide."
+                            } else {
+                                "Tip: press OK while watching and choose Add to favorites. Favorites appear here and at the top of the guide."
+                            },
                             style = TvType.Small,
                             color = Tv.Ink3,
                             modifier = Modifier.padding(horizontal = side, vertical = 8.dp).widthIn(max = 560.dp)

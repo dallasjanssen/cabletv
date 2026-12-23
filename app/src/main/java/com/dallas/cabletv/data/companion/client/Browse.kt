@@ -51,8 +51,13 @@ data class TitleItem(
     val mediaType: String,
     val name: String,
     val year: Int?,
-    val locked: Boolean
+    val locked: Boolean,
+    /** The poster's address. Null when the title has none, is locked, or the TV runs an older build. */
+    val image: String? = null
 ) {
+    /** Names this title in a list. Two sources can use the same id. */
+    val key: String get() = "$source:$mediaType:$id"
+
     companion object {
         fun fromJson(json: JSONObject): TitleItem = TitleItem(
             id = json.optString("id"),
@@ -60,7 +65,8 @@ data class TitleItem(
             mediaType = json.optString("media_type"),
             name = json.optString("name"),
             year = json.optInt("year", 0).takeIf { it > 0 },
-            locked = json.optBoolean("locked")
+            locked = json.optBoolean("locked"),
+            image = json.optString("image").takeIf { it.isNotBlank() }
         )
     }
 }
@@ -96,6 +102,27 @@ data class GridPage(
     val total: Int,
     val channels: List<GridChannel>
 ) {
+    /** This grid with [next], the page of channels after it. A channel the grid already has is not added again. */
+    fun withMoreChannels(next: GridPage): GridPage {
+        val known = channels.map { it.id }.toSet()
+        val added = next.channels.filter { it.id !in known }.distinctBy { it.id }
+        // A page with nothing new means the end was reached, whatever the count says.
+        return copy(channels = channels + added, total = if (added.isEmpty()) channels.size else next.total)
+    }
+
+    /** This grid with the programmes of [later], the window that starts where this one ends. */
+    fun withLater(later: GridPage): GridPage {
+        val more = later.channels.associateBy { it.id }
+        return copy(
+            endMs = maxOf(endMs, later.endMs),
+            channels = channels.map { ch ->
+                val extra = more[ch.id] ?: return@map ch
+                // A programme that crosses the edge is in both windows.
+                ch.copy(programs = (ch.programs + extra.programs).distinctBy { it.startMs to it.title })
+            }
+        )
+    }
+
     companion object {
         fun fromJson(json: JSONObject): GridPage = GridPage(
             groups = json.optJSONArray("groups").strings(),
@@ -112,7 +139,14 @@ data class GridPage(
 data class SearchResults(val channels: List<GuideChannel>, val titles: List<TitleItem>)
 
 /** The movies or shows loaded so far, and how many the TV has in all. */
-data class LibraryPage(val items: List<TitleItem>, val total: Int)
+data class LibraryPage(val items: List<TitleItem>, val total: Int) {
+    /** This list with [next], the page after it. A page with nothing new ends the list. */
+    fun withMore(next: LibraryPage): LibraryPage {
+        val known = items.map { it.key }.toSet()
+        val added = next.items.filter { it.key !in known }.distinctBy { it.key }
+        return LibraryPage(items + added, if (added.isEmpty()) items.size else next.total)
+    }
+}
 
 /** Each object in the array, in order. Entries that are not objects are skipped. */
 fun <T> JSONArray?.objects(parse: (JSONObject) -> T): List<T> {

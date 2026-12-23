@@ -86,14 +86,15 @@ Every message has a `type`. Requests from the phone also have `id`.
 
 | Phone sends | TV answers | Notes |
 | --- | --- | --- |
-| `hello` `{phone_name, app_build}` | `welcome` `{paired, tv_name, tv_id, app_build, pin_set, protocol}` | Allowed before pairing. `pin_set` only when paired. |
+| `hello` `{phone_name, app_build}` | `welcome` `{paired, tv_name, tv_id, app_build, pin_set, protocol, features}` | Allowed before pairing. `pin_set` only when paired. `features` is described below. |
 | `pair_start` `{phone_name}` | `ok` | Allowed before pairing. Shows the code on the TV. |
 | `pair_finish` `{proof}` | `paired` `{tv_name, tv_id}` or `error` | Allowed before pairing. |
 | `ping` | `pong` | Allowed before pairing. |
 | `get_state` | `state` | See below. |
 | `key` `{key}` | `ok` | `key` is a name from `CompanionProtocol.REMOTE_KEYS`. The TV presses it in the TV app (key down, then key up). |
 | `open` `{link}` | `ok` | A `cabletv:` link, handled exactly like one from Home Assistant. Anything else is `bad_request`. |
-| `get_favorites` | `favorites` `{favorites: [{id, name, number, logo}]}` | The favorites of every profile on the TV that are in the channel list, sorted by number. `number` is 0 and `logo` is left out when unknown. |
+| `get_favorites` | `favorites` `{favorites: [{id, name, number, logo, active}]}` | The favorites of every profile on the TV that are in the channel list, sorted by number. `number` is 0 and `logo` is left out when unknown. `active` is true when the profile active on the TV has it. |
+| `set_favorite` `{channel_id, favorite}` | `favorites`, the same as `get_favorites`, or `error` | No PIN. Adds or removes a favorite of the active profile. See Favorites. |
 | `get_settings` `{pin?}` | `settings` `{settings}` | PIN rules apply. |
 | `put_settings` `{pin?, settings}` | `saved` `{messages, settings}` or `error` | PIN rules apply. |
 | `export_sync` `{pin?, sections}` | `sync_data` `{data}` | PIN rules apply. |
@@ -107,10 +108,16 @@ Every message has a `type`. Requests from the phone also have `id`.
 | `get_grid` `{group, start_ms, offset?, limit?}` | `grid` `{groups, group, start_ms, end_ms, total, channels}` | Browsing, no PIN. The guide as the TV draws it. See Browsing the TV. |
 | `search` `{query}` | `results` `{channels, titles}` | Browsing, no PIN. Up to 40 of each. |
 | `get_library` `{kind, offset?, limit?}` | `library` `{items, total}` | Browsing, no PIN. `kind` is `movies` or `series`. Up to 100 per page. |
-| `open_title` `{source, media_type, id}` | `ok` | Opens a movie or show on the TV. The TV asks for its PIN when the title is locked. |
+| `open_title` `{source, media_type, title_id}` | `ok` | Opens a movie or show on the TV. The TV asks for its PIN when the title is locked. |
 
 Every message except `hello`, `pair_start`, `pair_finish` and `ping` answers `not_paired` until the
 phone has paired.
+
+`features` in `welcome` lists what the TV can do beyond the first version of the protocol, by the
+names in `CompanionProtocol.Features`: `set_favorite`. A TV from before the list existed leaves it
+out, and the phone reads that as an empty list. The phone checks it before it offers something,
+because an older TV answers a request it does not know with `bad_request`. An addition that older
+phones can ignore gets a name here, and `protocol` stays as it is.
 
 ### What is playing
 
@@ -126,6 +133,26 @@ the screen or what is playing changes, at most once a second.
 `screen` is one of `live`, `home`, `guide`, `on_demand`, `search`, `settings`, `welcome`, `multi`.
 The other fields are the same as the Home Assistant now playing message (`nowPlayingJson`), without
 `event` and `device`, so the two can never drift apart.
+
+### Favorites
+
+`set_favorite` says what should be so, not that it should change: `favorite` is `true` or `false`,
+and sending the same one twice does nothing more. The channel is in `channel_id`, because `id` is the
+number of the request.
+
+- It changes only the favorites of the profile active on the TV. `get_favorites` lists the favorites
+  of every profile, so a channel that another profile also has stays in the list after it is
+  removed, with `active` false. A star on the phone shows `active`. An older TV leaves `active` out,
+  and the phone then treats every entry as a favorite.
+- Only a channel in the TV's list can be added. An unknown or hidden one answers `invalid`, and
+  `busy` while the TV has no channels loaded. Any id can be removed, so a favorite whose channel is
+  gone can be cleared.
+- It needs no PIN, for a locked channel either. Playing that channel still asks for the PIN on the
+  TV screen.
+- The TV shows the change at once, as if it was made there.
+- `grid` and `results` do not say which channels are favorites. The phone matches their `id`
+  against the favorites list, so there is only one answer to keep up to date. The TV does not
+  announce changes made on the TV, so the phone reads the list again when it needs a fresh one.
 
 ### Settings
 
@@ -237,7 +264,9 @@ movie or show the way choosing it in On Demand does.
   Page through a long category with `offset` and `limit` (up to 60 per page).
 - The programmes come from the same guide data the TV's grid draws, so the two cannot disagree.
 - `results` answers `channels` (guide channels) and `titles`: each `{id, source, media_type, name,
-  year?, locked}`.
+  year?, locked, image?}`. `image` is the poster's address. It is left out for a locked title, for a
+  title without one, and when the address holds a login. A Jellyfin token is taken off it. An older TV
+  never sends it.
 - `library` answers `items` (titles, sorted by name) and `total`. Ask for the next page with
   `offset`.
 - `locked` is set when the TV's lock would ask for the PIN. The browse messages never need the PIN,
@@ -260,8 +289,8 @@ Both requests need the PIN when the TV has one, because the log shows what was w
 
 When the TV has a parental PIN, `get_settings`, `put_settings`, `export_sync` and `import_sync`
 need `pin`. Without it the TV answers `pin_required`; a wrong one answers `wrong_pin`. Five wrong
-PINs in a row answer `pin_wait` for 30 seconds. The remote, channel links, `state` and favorites
-never need the PIN: a locked channel still asks for it on the TV screen, as it always does.
+PINs in a row answer `pin_wait` for 30 seconds. The remote, channel links, `state` and favorites,
+including changing them, never need the PIN: a locked channel still asks for it on the TV screen, as it always does.
 
 ### Errors
 
@@ -337,23 +366,39 @@ before anything is sent (`BAD_CODE`).
 
 ## Phone app behaviour
 
-- On a phone, the app opens on **My TVs**, unless it was opened by a `cabletv:` link, which still
-  goes straight to the TV app as before. **Watch on this phone** opens the existing app.
-- **My TVs** lists paired TVs, marking which are on the network now, and TVs found on the network
-  that are not paired yet. Tapping an unpaired one pairs it. A paired one opens its screen.
-- A TV's screen has **Remote** and **Settings**. A **Sync** screen sits beside My TVs, because it
-  involves a TV and another place to copy to or from.
-- **Remote**: what is playing at the top. Power, volume and Home need the Android TV remote, offered
-  as "Set up power and volume" until it is paired. The D-pad, OK, Back, Guide, Info, Last, channel
-  up and down, play/pause and the number pad go through the Android TV remote when it is
-  connected, because that works in every app, and through the companion connection otherwise.
-  Favorites are a list, and tapping one opens `cabletv://channel?id=<id>`. When Cable TV is closed
-  but the Android TV remote is paired, an **Open Cable TV** button launches `cabletv://live`.
-- **Settings**: the sections from `get_settings`, with save buttons per section and the TV's
-  messages shown after saving. Ask for the PIN when `pin_set`, and keep it in memory for that TV
-  until the app closes.
+- On a phone, the app opens on the last TV opened, while it is still paired, and on **My TVs**
+  otherwise. Back goes to My TVs, and nothing jumps back into the TV during the same run. A
+  `cabletv:` link still goes straight to the TV app as before.
+- **My TVs** has **Watch on this phone** at the top, which opens the existing app, then a card for each
+  paired TV, marking which are on the network now, and the TVs found on the network that are not
+  paired yet. Tapping an unpaired one pairs it. A paired one opens its screen. Remove is in a card's
+  menu and asks first. **Sync** and **Add by address** are at the bottom. Sync needs one paired TV.
+- A TV's screen has five pages in a bar: **Remote**, **Guide**, **Search**, **Library** and **More**.
+  The bar is along the bottom, or down the side on a phone held sideways. Each page keeps its scroll
+  place and typing while another is open. Messages show for a moment and go away.
+- **Remote**: what is playing, favorites in a row with **See all**, then the keys, all on one screen.
+  Power, volume and Home need the Android TV remote, offered as **Set up** in their place until it is
+  paired. The arrows, OK, Back, Guide, Info, Last, channel up and down, play/pause and the numbers
+  (behind **123**) go through the Android TV remote when it is connected, because that works in every
+  app, and through the companion connection otherwise. Holding an arrow, volume or channel key repeats
+  it after 400 ms and then every 120 ms. Tapping a favorite opens `cabletv://channel?id=<id>`. When
+  something cannot work, one line says why, with a button that fixes it: **Open Cable TV** launches
+  `cabletv://live`. The phone's volume buttons change the TV's volume while this page is open and the
+  Android TV remote is connected.
+- **Guide**: the grid from `get_grid`. Scrolling right or down asks for the next hours, up to a day, or
+  the next channels. Now, Tonight and Tomorrow jump. Tapping a channel's name tunes the TV, and
+  holding it adds or removes the favorite. Tapping a programme shows its details.
+- **Search**: sends `search` when typing pauses for 350 ms, from two letters. A reply to older words is
+  dropped. Channels have a star that adds or removes the favorite.
+- **Library**: movies or shows from `get_library`, loading more near the bottom. Posters when the TV
+  sends `image`, and plain rows when it does not.
+- **More**: a list of settings, each on its own page, with save buttons and the TV's messages shown
+  after saving. Ask for the PIN when `pin_set` and a page needs it, and keep it in memory for that TV
+  until the app closes. Typing that is not saved survives a reload of the settings. The debug log is
+  the last page.
 - **Sync**: pick where to copy from and where to copy to. Each list offers every paired TV and
-  **This phone**. The phone can be either end, but not both. Tick Logins, Channel customizations,
+  **This phone**. The phone can be either end, but not both. Picking
+  the place the other list has swaps the two. Tick Logins, Channel customizations,
   Favorites, Parental lock and Channel lineup, then Copy. Show what the target answered. This phone
   shows when its copy was saved and which parts of its own setup will be sent. It cannot be
   copied from until it has something set up or a copy.

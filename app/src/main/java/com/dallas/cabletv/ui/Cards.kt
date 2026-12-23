@@ -4,6 +4,7 @@ import android.os.Build
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -19,7 +20,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,6 +55,17 @@ fun Modifier.artBlur(blurred: Boolean): Modifier {
 
 private val ART_BLUR_RADIUS = 24.dp
 
+/** Buttons side by side. On a phone, ones that do not fit move to the next line. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ButtonRow(content: @Composable () -> Unit) {
+    if (LocalTouch.current) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+    }
+}
+
 /** A titled horizontal row of cards, as used on Home, Movies and Shows, and Search. */
 @Composable
 fun Shelf(title: String, side: Dp, modifier: Modifier = Modifier, content: LazyListScope.() -> Unit) {
@@ -73,13 +88,36 @@ fun Shelf(title: String, side: Dp, state: LazyListState, modifier: Modifier = Mo
     }
 }
 
+/**
+ * On a phone, makes the text under a card's picture part of the card, so a tap or hold there counts too.
+ * A TV has only the picture as the target.
+ */
+@Composable
+private fun Modifier.wholeCard(onClick: () -> Unit, onHold: (() -> Unit)? = null): Modifier {
+    if (!LocalTouch.current) return this
+    val click by rememberUpdatedState(onClick)
+    val hold by rememberUpdatedState(onHold)
+    val haptics = LocalHapticFeedback.current
+    return pointerInput(Unit) {
+        detectTapGestures(
+            onLongPress = {
+                hold?.let {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    it()
+                }
+            },
+            onTap = { click() }
+        )
+    }
+}
+
 /** A live channel: its logo, number and how far through the current show it is, with the show below. */
 @Composable
 fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onHold: (() -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
     // Ticks so the progress line moves while the card stays on screen.
     val clock = rememberNow()
-    Column(modifier.width(168.dp)) {
+    Column(modifier.width(168.dp).wholeCard(onClick, onHold)) {
         Focusable(
             onClick = onClick,
             modifier = Modifier.size(168.dp, 94.dp),
@@ -123,7 +161,7 @@ fun ChannelCard(ch: LiveChannel, now: Program?, favorite: Boolean, onClick: () -
 fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onFocus: ((Boolean) -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
     val blurred = LocalArtBlur.current(item)
-    Column(modifier.width(104.dp)) {
+    Column(modifier.width(104.dp).wholeCard(onClick)) {
         Focusable(
             onClick = onClick,
             modifier = Modifier.size(104.dp, 156.dp),
@@ -165,7 +203,7 @@ fun PosterCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier
 fun ResumeCard(item: VodItem, onClick: () -> Unit, modifier: Modifier = Modifier, onFocus: ((Boolean) -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
     val blurred = LocalArtBlur.current(item)
-    Column(modifier.width(168.dp)) {
+    Column(modifier.width(168.dp).wholeCard(onClick)) {
         Focusable(
             onClick = onClick,
             modifier = Modifier.size(168.dp, 94.dp),

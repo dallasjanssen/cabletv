@@ -73,7 +73,11 @@ class PinPrompt(val tvName: String, val wasWrong: Boolean, val answer: Completab
  * one-off connections for Sync. Everything that touches the network runs off the main thread.
  * [scope] is the screen's scope, so work stops when the app closes.
  */
-class CompanionModel(context: Context, private val scope: CoroutineScope) {
+class CompanionModel(
+    context: Context,
+    private val scope: CoroutineScope,
+    val connector: LinkConnector = TlsLinkConnector
+) {
     private val appContext = context.applicationContext
     val store = PairedTvStore(appContext)
 
@@ -91,8 +95,6 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
 
     /** The parental PIN of each TV, until the app closes. */
     val pins = PinMemory()
-
-    val connector: LinkConnector = TlsLinkConnector
 
     /** How this phone introduces itself: its name in Android settings, or its model. */
     val phoneName: String = runCatching {

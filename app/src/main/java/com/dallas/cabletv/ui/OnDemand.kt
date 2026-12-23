@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -76,6 +78,8 @@ import com.dallas.cabletv.data.newPlayer
 import com.dallas.cabletv.data.vodNowPlaying
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -303,6 +307,10 @@ fun OnDemandScreen(
                 season = detailSeason,
                 onSeason = { detailSeason = it },
                 listState = episodeList,
+                onBack = {
+                    detail = null
+                    if (openedFromElsewhere) onLeaveDetail()
+                },
                 jellyfin = jellyfin,
                 onWatchedChanged = onWatchedChanged,
                 onPlay = { item, fromStart -> play(item, fromStart) }
@@ -354,7 +362,8 @@ private fun Library(
 
     TabScaffold(Tab.OnDemand, nav, modifier = Modifier.background(Tv.Bg)) { narrow ->
         val side = gutter(narrow)
-        val shown = focused
+        // The large title and picture follow the highlight. A phone has none, and a tap opens the title's page.
+        val shown = focused.takeUnless { LocalTouch.current }
         if (shown != null && !narrow) {
             Box(Modifier.align(Alignment.TopEnd).width(620.dp).height(330.dp)) {
                 AsyncImage(
@@ -396,7 +405,7 @@ private fun Library(
                 }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivotSpec(34.dp)) {
                     LazyColumn(
-                        Modifier.fillMaxSize().padding(top = if (narrow) 176.dp else 206.dp),
+                        Modifier.fillMaxSize().padding(top = underTabs(if (narrow) 176.dp else 206.dp)),
                         state = listState,
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
@@ -444,6 +453,8 @@ private fun DetailScreen(
     season: Int?,
     onSeason: (Int) -> Unit,
     listState: LazyListState,
+    /** The back arrow on a phone. Back does the same. */
+    onBack: () -> Unit,
     jellyfin: JellyfinClient?,
     onWatchedChanged: () -> Unit,
     onPlay: (VodItem, Boolean) -> Unit
@@ -495,7 +506,10 @@ private fun DetailScreen(
     val shownSeason = season?.takeIf { it in seasons } ?: startEpisode?.season ?: seasons.firstOrNull()
     val shown = remember(episodes, shownSeason) { list.filter { shownSeason == null || it.season == shownSeason } }
 
+    val touch = LocalTouch.current
     LaunchedEffect(item.id, episodes != null) {
+        // Only moves the highlight, so there is nothing to do on a phone. The list keeps its own place.
+        if (touch) return@LaunchedEffect
         withFrameNanos { }
         val at = focusEpisodeId?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
         if (at >= 0) {
@@ -510,14 +524,19 @@ private fun DetailScreen(
     BoxWithConstraints(Modifier.fillMaxSize().background(Tv.Bg)) {
         val narrow = maxWidth < 600.dp
         val side = gutter(narrow)
-        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxWidth * 0.72f)) {
+        // Upright on a phone the picture is a banner across the top. Anywhere else it fills the right side.
+        val banner = LocalTouch.current && narrow
+        Box(
+            if (banner) Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            else Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxWidth * 0.72f)
+        ) {
             AsyncImage(
                 model = details.backdropUrl ?: details.posterUrl.takeIf { it.isNotBlank() },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().alpha(0.55f).artBlur(LocalArtBlur.current(details))
             )
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
+            if (!banner) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Tv.Bg)))
         }
 
@@ -541,6 +560,21 @@ private fun DetailScreen(
             }
         }
 
+        // On a phone it comes after the buttons, which keeps Play near the top, and a tap shows the rest of it.
+        var wholeOverview by remember(item.id) { mutableStateOf(false) }
+        val overview: @Composable () -> Unit = {
+            details.overview?.let {
+                Text(
+                    it,
+                    style = TvType.Body,
+                    color = Tv.Ink2,
+                    maxLines = if (wholeOverview) Int.MAX_VALUE else if (narrow) 4 else 6,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (touch) Modifier.clickable { wholeOverview = !wholeOverview } else Modifier
+                )
+            }
+        }
+
         val info: @Composable ColumnScope.() -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Badge(if (isSeries) "Series" else "Movie")
@@ -548,7 +582,7 @@ private fun DetailScreen(
                 if (isSeries && seasons.isNotEmpty()) Text("${seasons.size} season${if (seasons.size == 1) "" else "s"}", style = TvType.Small, color = Tv.Ink2)
             }
             Text(cleanDisplayName(details.name), style = TvType.Display, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            details.overview?.let { Text(it, style = TvType.Body, color = Tv.Ink2, maxLines = if (narrow) 4 else 6, overflow = TextOverflow.Ellipsis) }
+            if (!touch) overview()
             if (!isSeries && resumeMs > 0) {
                 val total = item.runtimeMinutes?.let { it * 60_000L }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -600,41 +634,80 @@ private fun DetailScreen(
                 }, icon = TvIcons.Check)
             }
             watchedNote?.let { Text(it, style = TvType.Caption, color = Tv.Ink3) }
+            if (touch) overview()
         }
 
-        val episodesList: @Composable ColumnScope.() -> Unit = {
+        val seasonChips: @Composable () -> Unit = {
             if (seasons.size > 1) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     seasons.forEach { s ->
                         Chip("Season $s", selected = s == shownSeason, onClick = {
                             if (s != shownSeason) {
                                 onSeason(s)
-                                scope.launch { listState.scrollToItem(0) }
+                                // Upright on a phone this list holds the whole page, which stays where it is.
+                                if (!(touch && narrow)) scope.launch { listState.scrollToItem(0) }
                             }
-                        })
+                        }, modifier = Modifier.height(tapHeight(30.dp)))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        }
+        val episodeRow: @Composable (VodItem) -> Unit = { ep ->
+            EpisodeRow(
+                ep,
+                resumed = resumeEpisode?.id == ep.id,
+                watched = isWatched(ep),
+                modifier = if (ep.id == focusEpisodeId) Modifier.focusRequester(episodeFocus) else Modifier,
+                onClick = { onPlay(ep, resumeEpisode?.id != ep.id) }
+            )
+        }
+        val episodesList: @Composable ColumnScope.() -> Unit = {
+            seasonChips()
             LazyColumn(
                 Modifier.weight(1f),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
-                items(shown, key = { it.id }) { ep ->
-                    EpisodeRow(
-                        ep,
-                        resumed = resumeEpisode?.id == ep.id,
-                        watched = isWatched(ep),
-                        modifier = if (ep.id == focusEpisodeId) Modifier.focusRequester(episodeFocus) else Modifier,
-                        onClick = { onPlay(ep, resumeEpisode?.id != ep.id) }
-                    )
-                }
+                items(shown, key = { it.id }) { ep -> episodeRow(ep) }
             }
         }
 
-        if (narrow) {
+        if (touch) {
+            Column(Modifier.fillMaxSize()) {
+                Focusable(
+                    onClick = onBack,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp).size(TouchTarget),
+                    shape = CircleShape,
+                    contentAlignment = Alignment.Center
+                ) { Icon(TvIcons.Back, contentDescription = "Back", modifier = Modifier.size(24.dp)) }
+                if (narrow) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        contentPadding = PaddingValues(start = side, end = side, top = 72.dp, bottom = 24.dp)
+                    ) {
+                        item(key = "info") {
+                            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { info() }
+                        }
+                        if (isSeries) {
+                            item(key = "seasons") { Column { seasonChips() } }
+                            items(shown, key = { "ep:" + it.id }) { ep -> episodeRow(ep) }
+                        }
+                    }
+                } else {
+                    Row(Modifier.weight(1f).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) { info() }
+                        if (isSeries) Column(Modifier.weight(1f).fillMaxHeight()) { episodesList() }
+                    }
+                }
+            }
+        } else if (narrow) {
             Column(Modifier.fillMaxSize().padding(horizontal = side, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 info()
                 if (isSeries) episodesList()
@@ -671,7 +744,7 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
                 Text(
                     listOfNotNull(ep.episode?.let { "$it." }, ep.name).joinToString(" "),
                     style = TvType.BodyStrong,
-                    maxLines = 1,
+                    maxLines = if (LocalTouch.current) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 val bits = listOfNotNull(
@@ -695,9 +768,10 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
  * subtitles and picture size. Playback starts where it stopped last time, saves its place,
  * reports to Jellyfin, and plays the next episode by itself when that list is already loaded
  * and the viewer did not stop this one. One instance plays one title.
+ * On a phone the controls are the ones in TouchPlayer.kt, and one Back leaves.
  */
 @Composable
-private fun VodPlayer(
+internal fun VodPlayer(
     item: VodItem,
     startOver: Boolean,
     store: UserStateStore,
@@ -719,6 +793,17 @@ private fun VodPlayer(
     var playingNow by remember { mutableStateOf(true) }
     // Playing or paused as the viewer chose, which stays steady while the stream buffers.
     var wantsPlay by remember { mutableStateOf(true) }
+    val touch = LocalTouch.current
+    val turn = if (touch) rememberScreenTurn() else null
+    var loading by remember { mutableStateOf(true) }
+    var ended by remember { mutableStateOf(false) }
+    // The skip a double tap just made, shown on that side of the picture for a moment.
+    var tapped by remember { mutableLongStateOf(0L) }
+    var tapTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(tapTick) {
+        delay(700)
+        tapped = 0L
+    }
     var visible by remember { mutableStateOf(lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false) }
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -764,6 +849,16 @@ private fun VodPlayer(
         scrubTarget = null
     }
 
+    // A finger on the seek bar moves faster than thumbnails load, so only the latest place is fetched next.
+    if (touch) {
+        LaunchedEffect(previews) {
+            val source = previews ?: return@LaunchedEffect
+            snapshotFlow { scrubTarget }.filterNotNull().conflate().collect { at ->
+                scrubImage = withContext(Dispatchers.IO) { source.thumbnail(at) }?.asImageBitmap()
+            }
+        }
+    }
+
     fun savePosition() {
         val d = player.duration
         if (d > 0) store.saveResume(item.copy(runtimeMinutes = (d / 60_000L).toInt()), player.currentPosition, d)
@@ -784,6 +879,8 @@ private fun VodPlayer(
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
+                loading = playbackState == Player.STATE_BUFFERING
+                ended = playbackState == Player.STATE_ENDED
                 if (playbackState == Player.STATE_ENDED) {
                     val next = latestNext
                     if (next != null && !viewerStopped.value) {
@@ -920,13 +1017,15 @@ private fun VodPlayer(
     val segmentNow = if (pendingNext == null) activeSegment(segments, position) else null
     val segmentKey = segmentNow?.let { it.kind to it.startMs }
     LaunchedEffect(segmentKey) {
-        if (segmentKey != null) {
+        // On a phone the skip button shows by itself, so the controls need not cover the picture.
+        if (segmentKey != null && !touch) {
             controls = true
             lastKey = System.currentTimeMillis()
         }
     }
-    LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey) {
-        if (controls && playingNow && !tracks && segmentKey == null) {
+    // On a phone they also stay while the title loads, so the screen is never empty.
+    LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey, touch && loading) {
+        if (controls && playingNow && !tracks && (if (touch) !loading else segmentKey == null)) {
             delay(5000)
             controls = false
         }
@@ -990,7 +1089,8 @@ private fun VodPlayer(
         // While the next episode counts down, the one that ended stays ended.
         if (pendingNext != null) return
         lastKey = System.currentTimeMillis()
-        if (player.isPlaying) {
+        // The phone's button shows Pause while the title is still loading, so it pauses then too.
+        if (if (touch) wantsPlay && !ended else player.isPlaying) {
             viewerStopped.value = true
             player.pause()
         } else {
@@ -998,7 +1098,7 @@ private fun VodPlayer(
         }
     }
 
-    BackHandler(enabled = !tracks && controls && pendingNext == null) { controls = false }
+    BackHandler(enabled = !tracks && controls && pendingNext == null) { if (touch) onExit() else controls = false }
     BackHandler(enabled = !tracks && !controls && pendingNext == null) { onExit() }
     // During the countdown, Back leaves the player.
     BackHandler(enabled = pendingNext != null) { onExit() }
@@ -1064,20 +1164,75 @@ private fun VodPlayer(
         )
 
         // Touch: a tap on the picture shows or hides the controls. Taps on a button go to the button.
+        val showOrHide = {
+            if (!tracks && pendingNext == null) {
+                controls = !controls
+                lastKey = System.currentTimeMillis()
+            }
+        }
         Box(
             Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) {
-                    detectTapGestures(onTap = {
-                        if (!tracks && pendingNext == null) {
-                            controls = !controls
-                            lastKey = System.currentTimeMillis()
-                        }
-                    })
-                }
+                .then(
+                    if (touch) {
+                        Modifier.pictureGestures(
+                            onTap = showOrHide,
+                            onDoubleTap = { x, width ->
+                                val by = doubleTapSkip(x, width)
+                                if (by == 0L) {
+                                    showOrHide()
+                                } else if (!tracks && pendingNext == null) {
+                                    skip(by)
+                                    tapped = by
+                                    tapTick++
+                                }
+                            }
+                        )
+                    } else {
+                        Modifier.pointerInput(Unit) { detectTapGestures(onTap = { showOrHide() }) }
+                    }
+                )
         )
 
-        if (controls && !tracks) {
+        if (turn != null && failure == null && pendingNext == null && !tracks) {
+            val skipNow = segmentNow?.let { seg -> (if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits") to { skipSegment(seg) } }
+            if (controls) {
+                val episode = item.type == "Episode"
+                TouchVodControls(
+                    title = cleanDisplayName(item.seriesName ?: item.name),
+                    subtitle = if (episode) listOfNotNull(episodeLabel(item), item.name.takeIf { item.seriesName != null }).joinToString(" · ") else item.year?.toString(),
+                    playing = wantsPlay && !ended,
+                    loading = loading,
+                    position = position,
+                    duration = duration,
+                    image = scrubImage,
+                    turn = turn,
+                    skipSegment = skipNow,
+                    actions = VodTouchActions(
+                        back = onExit,
+                        togglePlay = { togglePause() },
+                        skip = { skip(it) },
+                        scrub = {
+                            lastKey = System.currentTimeMillis()
+                            scrubTarget = it
+                        },
+                        seek = { if (duration > 0L) seekToFraction(it.toFloat() / duration) },
+                        tracks = { tracks = true },
+                        next = nextEpisode?.let { next -> { onPlayNext(next) } }
+                    )
+                )
+            } else if (skipNow != null) {
+                PillButton(skipNow.first, skipNow.second, icon = TvIcons.Next, modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp))
+            }
+            if (tapped != 0L) {
+                TouchStatus(
+                    if (tapped < 0L) "Back 10 seconds" else "Forward 10 seconds",
+                    Modifier.align(if (tapped < 0L) Alignment.CenterStart else Alignment.CenterEnd)
+                )
+            }
+        }
+
+        if (!touch && controls && !tracks) {
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color(0xC0000000), 0.26f to Color.Transparent, 0.58f to Color.Transparent, 1f to Color(0xD9000000))))
             Column(Modifier.align(Alignment.TopStart).padding(start = 40.dp, top = 28.dp, end = 40.dp)) {
                 Text(cleanDisplayName(item.seriesName ?: item.name), style = TvType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1135,6 +1290,10 @@ private fun VodPlayer(
             }
         }
 
+        if (touch && tracks) {
+            // A tap beside the panel closes it.
+            Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { tracks = false }))
+        }
         if (tracks) {
             TrackPanel(
                 player = player,
@@ -1157,6 +1316,7 @@ private fun VodPlayer(
                 Modifier
                     .align(Alignment.Center)
                     .trapFocus()
+                    .then(if (touch) Modifier.padding(horizontal = 16.dp) else Modifier)
                     .clip(RoundedCornerShape(16.dp))
                     .background(Color(0xE6101218))
                     .padding(22.dp),
@@ -1186,15 +1346,15 @@ private fun VodPlayer(
                     when (problem) {
                         TitleFailure.FORMAT -> EmptyState(
                             "This title will not play",
-                            "The file may use a format this TV cannot decode. Press Back to return."
+                            if (touch) "The file may use a format this phone cannot play." else "The file may use a format this TV cannot decode. Press Back to return."
                         )
                         TitleFailure.NETWORK -> EmptyState(
                             "This title could not load",
-                            "The server did not answer. Try again picks up where you stopped. Back returns."
+                            if (touch) "The server did not answer. Try again picks up where you stopped." else "The server did not answer. Try again picks up where you stopped. Back returns."
                         )
                         TitleFailure.OTHER -> EmptyState(
                             "This title stopped playing",
-                            "Try again picks up where you stopped. Back returns."
+                            if (touch) "Try again picks up where you stopped." else "Try again picks up where you stopped. Back returns."
                         )
                     }
                     if (problem != TitleFailure.FORMAT) {
@@ -1205,6 +1365,10 @@ private fun VodPlayer(
                             icon = TvIcons.Replay,
                             modifier = Modifier.focusRequester(retry)
                         )
+                    }
+                    if (touch) {
+                        Spacer(Modifier.height(12.dp))
+                        PillButton("Go back", onExit, icon = TvIcons.Back)
                     }
                 }
             }

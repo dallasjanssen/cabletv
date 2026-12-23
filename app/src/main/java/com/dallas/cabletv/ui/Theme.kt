@@ -1,5 +1,6 @@
 package com.dallas.cabletv.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -17,6 +18,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -50,9 +53,11 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -294,7 +299,7 @@ fun PillButton(
 ) {
     Focusable(
         onClick = onClick,
-        modifier = modifier.height(36.dp),
+        modifier = modifier.height(tapHeight(36.dp)),
         shape = CircleShape,
         color = Tv.Glass,
         focusScale = 1.05f,
@@ -672,6 +677,10 @@ fun TabScaffold(
     onNavFocus: (Boolean) -> Unit = {},
     content: @Composable BoxScope.(narrow: Boolean) -> Unit
 ) {
+    if (LocalTouch.current) {
+        TouchTabs(tab, nav, modifier, backEnabled, content)
+        return
+    }
     val selectedTab = remember { FocusRequester() }
     val showSelected = remember { BringIntoViewRequester() }
     var navHasFocus by remember { mutableStateOf(false) }
@@ -730,6 +739,80 @@ fun TabScaffold(
                 Clock()
             }
         }
+    }
+}
+
+/**
+ * The sections on a phone: a bar along the bottom, or down the side when the phone is held sideways,
+ * with My TVs at the end. Back leaves the section at once, because there is no highlight to move first.
+ */
+@Composable
+private fun TouchTabs(
+    tab: Tab,
+    nav: NavActions,
+    modifier: Modifier,
+    backEnabled: Boolean,
+    content: @Composable BoxScope.(narrow: Boolean) -> Unit
+) {
+    val openMyTvs = LocalOpenMyTvs.current
+    BackHandler(enabled = backEnabled) { nav.back() }
+    val latest by rememberUpdatedState(content)
+    // Turning the phone moves the page to the other layout with its scroll place and typing kept.
+    val page = remember {
+        movableContentOf<Modifier> { space -> BoxWithConstraints(space) { latest(maxWidth < 600.dp) } }
+    }
+
+    @Composable
+    fun Items(item: Modifier) {
+        Tab.entries.forEach { t ->
+            TouchTab(if (t == Tab.OnDemand) "Movies" else t.label, tabIcon(t), t == tab, item) { nav.select(t) }
+        }
+        if (openMyTvs != null) TouchTab("My TVs", TvIcons.Tv, false, item, openMyTvs)
+    }
+
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        // Read from the phone, not from the space left, which is wider than tall while the keyboard is open.
+        val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (sideways) {
+            Row(Modifier.fillMaxSize()) {
+                Column(Modifier.width(76.dp).fillMaxHeight().background(Tv.Surface).verticalScroll(rememberScrollState())) {
+                    Items(Modifier.fillMaxWidth().height(56.dp))
+                }
+                page(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                page(Modifier.weight(1f).fillMaxWidth())
+                Row(Modifier.fillMaxWidth().background(Tv.Surface)) {
+                    Items(Modifier.weight(1f).height(60.dp))
+                }
+            }
+        }
+    }
+}
+
+private fun tabIcon(tab: Tab): ImageVector = when (tab) {
+    Tab.Home -> TvIcons.Home
+    Tab.Guide -> TvIcons.Guide
+    Tab.OnDemand -> TvIcons.Film
+    Tab.Search -> TvIcons.Search
+    Tab.Settings -> TvIcons.Settings
+}
+
+@Composable
+private fun TouchTab(label: String, icon: ImageVector, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val color = if (selected) Tv.Accent else Tv.Ink2
+    Column(
+        modifier.selectable(selected = selected, role = Role.Tab, onClick = onClick),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.height(3.dp))
+        // Six labels share the width of a phone, so past a little larger they stop growing with the text size.
+        val grow = LocalDensity.current.fontScale
+        val size = TvType.CaptionStrong.fontSize * (minOf(grow, 1.1f) / grow)
+        Text(label, style = TvType.CaptionStrong.copy(fontSize = size), color = color, maxLines = 1)
     }
 }
 
