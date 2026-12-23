@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -17,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -305,6 +307,10 @@ fun OnDemandScreen(
                 season = detailSeason,
                 onSeason = { detailSeason = it },
                 listState = episodeList,
+                onBack = {
+                    detail = null
+                    if (openedFromElsewhere) onLeaveDetail()
+                },
                 jellyfin = jellyfin,
                 onWatchedChanged = onWatchedChanged,
                 onPlay = { item, fromStart -> play(item, fromStart) }
@@ -356,7 +362,8 @@ private fun Library(
 
     TabScaffold(Tab.OnDemand, nav, modifier = Modifier.background(Tv.Bg)) { narrow ->
         val side = gutter(narrow)
-        val shown = focused
+        // The large title and picture follow the highlight. A phone has none, and a tap opens the title's page.
+        val shown = focused.takeUnless { LocalTouch.current }
         if (shown != null && !narrow) {
             Box(Modifier.align(Alignment.TopEnd).width(620.dp).height(330.dp)) {
                 AsyncImage(
@@ -398,7 +405,7 @@ private fun Library(
                 }
                 CompositionLocalProvider(LocalBringIntoViewSpec provides rememberPivotSpec(34.dp)) {
                     LazyColumn(
-                        Modifier.fillMaxSize().padding(top = if (narrow) 176.dp else 206.dp),
+                        Modifier.fillMaxSize().padding(top = underTabs(if (narrow) 176.dp else 206.dp)),
                         state = listState,
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
@@ -446,6 +453,8 @@ private fun DetailScreen(
     season: Int?,
     onSeason: (Int) -> Unit,
     listState: LazyListState,
+    /** The back arrow on a phone. Back does the same. */
+    onBack: () -> Unit,
     jellyfin: JellyfinClient?,
     onWatchedChanged: () -> Unit,
     onPlay: (VodItem, Boolean) -> Unit
@@ -497,7 +506,10 @@ private fun DetailScreen(
     val shownSeason = season?.takeIf { it in seasons } ?: startEpisode?.season ?: seasons.firstOrNull()
     val shown = remember(episodes, shownSeason) { list.filter { shownSeason == null || it.season == shownSeason } }
 
+    val touch = LocalTouch.current
     LaunchedEffect(item.id, episodes != null) {
+        // Only moves the highlight, so there is nothing to do on a phone. The list keeps its own place.
+        if (touch) return@LaunchedEffect
         withFrameNanos { }
         val at = focusEpisodeId?.let { id -> shown.indexOfFirst { it.id == id } } ?: -1
         if (at >= 0) {
@@ -512,14 +524,19 @@ private fun DetailScreen(
     BoxWithConstraints(Modifier.fillMaxSize().background(Tv.Bg)) {
         val narrow = maxWidth < 600.dp
         val side = gutter(narrow)
-        Box(Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxWidth * 0.72f)) {
+        // Upright on a phone the picture is a banner across the top. Anywhere else it fills the right side.
+        val banner = LocalTouch.current && narrow
+        Box(
+            if (banner) Modifier.fillMaxWidth().aspectRatio(16f / 9f)
+            else Modifier.align(Alignment.TopEnd).fillMaxHeight().width(maxWidth * 0.72f)
+        ) {
             AsyncImage(
                 model = details.backdropUrl ?: details.posterUrl.takeIf { it.isNotBlank() },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize().alpha(0.55f).artBlur(LocalArtBlur.current(details))
             )
-            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
+            if (!banner) Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to Tv.Bg, 0.55f to Tv.Bg.copy(alpha = 0.2f), 1f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Tv.Bg)))
         }
 
@@ -543,6 +560,21 @@ private fun DetailScreen(
             }
         }
 
+        // On a phone it comes after the buttons, which keeps Play near the top, and a tap shows the rest of it.
+        var wholeOverview by remember(item.id) { mutableStateOf(false) }
+        val overview: @Composable () -> Unit = {
+            details.overview?.let {
+                Text(
+                    it,
+                    style = TvType.Body,
+                    color = Tv.Ink2,
+                    maxLines = if (wholeOverview) Int.MAX_VALUE else if (narrow) 4 else 6,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = if (touch) Modifier.clickable { wholeOverview = !wholeOverview } else Modifier
+                )
+            }
+        }
+
         val info: @Composable ColumnScope.() -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Badge(if (isSeries) "Series" else "Movie")
@@ -550,7 +582,7 @@ private fun DetailScreen(
                 if (isSeries && seasons.isNotEmpty()) Text("${seasons.size} season${if (seasons.size == 1) "" else "s"}", style = TvType.Small, color = Tv.Ink2)
             }
             Text(cleanDisplayName(details.name), style = TvType.Display, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            details.overview?.let { Text(it, style = TvType.Body, color = Tv.Ink2, maxLines = if (narrow) 4 else 6, overflow = TextOverflow.Ellipsis) }
+            if (!touch) overview()
             if (!isSeries && resumeMs > 0) {
                 val total = item.runtimeMinutes?.let { it * 60_000L }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -602,41 +634,80 @@ private fun DetailScreen(
                 }, icon = TvIcons.Check)
             }
             watchedNote?.let { Text(it, style = TvType.Caption, color = Tv.Ink3) }
+            if (touch) overview()
         }
 
-        val episodesList: @Composable ColumnScope.() -> Unit = {
+        val seasonChips: @Composable () -> Unit = {
             if (seasons.size > 1) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     seasons.forEach { s ->
                         Chip("Season $s", selected = s == shownSeason, onClick = {
                             if (s != shownSeason) {
                                 onSeason(s)
-                                scope.launch { listState.scrollToItem(0) }
+                                // Upright on a phone this list holds the whole page, which stays where it is.
+                                if (!(touch && narrow)) scope.launch { listState.scrollToItem(0) }
                             }
-                        })
+                        }, modifier = Modifier.height(tapHeight(30.dp)))
                     }
                 }
                 Spacer(Modifier.height(8.dp))
             }
+        }
+        val episodeRow: @Composable (VodItem) -> Unit = { ep ->
+            EpisodeRow(
+                ep,
+                resumed = resumeEpisode?.id == ep.id,
+                watched = isWatched(ep),
+                modifier = if (ep.id == focusEpisodeId) Modifier.focusRequester(episodeFocus) else Modifier,
+                onClick = { onPlay(ep, resumeEpisode?.id != ep.id) }
+            )
+        }
+        val episodesList: @Composable ColumnScope.() -> Unit = {
+            seasonChips()
             LazyColumn(
                 Modifier.weight(1f),
                 state = listState,
                 verticalArrangement = Arrangement.spacedBy(2.dp),
                 contentPadding = PaddingValues(vertical = 2.dp)
             ) {
-                items(shown, key = { it.id }) { ep ->
-                    EpisodeRow(
-                        ep,
-                        resumed = resumeEpisode?.id == ep.id,
-                        watched = isWatched(ep),
-                        modifier = if (ep.id == focusEpisodeId) Modifier.focusRequester(episodeFocus) else Modifier,
-                        onClick = { onPlay(ep, resumeEpisode?.id != ep.id) }
-                    )
-                }
+                items(shown, key = { it.id }) { ep -> episodeRow(ep) }
             }
         }
 
-        if (narrow) {
+        if (touch) {
+            Column(Modifier.fillMaxSize()) {
+                Focusable(
+                    onClick = onBack,
+                    modifier = Modifier.padding(start = 4.dp, top = 4.dp).size(TouchTarget),
+                    shape = CircleShape,
+                    contentAlignment = Alignment.Center
+                ) { Icon(TvIcons.Back, contentDescription = "Back", modifier = Modifier.size(24.dp)) }
+                if (narrow) {
+                    LazyColumn(
+                        Modifier.weight(1f).fillMaxWidth(),
+                        state = listState,
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        contentPadding = PaddingValues(start = side, end = side, top = 72.dp, bottom = 24.dp)
+                    ) {
+                        item(key = "info") {
+                            Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { info() }
+                        }
+                        if (isSeries) {
+                            item(key = "seasons") { Column { seasonChips() } }
+                            items(shown, key = { "ep:" + it.id }) { ep -> episodeRow(ep) }
+                        }
+                    }
+                } else {
+                    Row(Modifier.weight(1f).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                        Column(
+                            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 20.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) { info() }
+                        if (isSeries) Column(Modifier.weight(1f).fillMaxHeight()) { episodesList() }
+                    }
+                }
+            }
+        } else if (narrow) {
             Column(Modifier.fillMaxSize().padding(horizontal = side, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 info()
                 if (isSeries) episodesList()
@@ -673,7 +744,7 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
                 Text(
                     listOfNotNull(ep.episode?.let { "$it." }, ep.name).joinToString(" "),
                     style = TvType.BodyStrong,
-                    maxLines = 1,
+                    maxLines = if (LocalTouch.current) 2 else 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 val bits = listOfNotNull(

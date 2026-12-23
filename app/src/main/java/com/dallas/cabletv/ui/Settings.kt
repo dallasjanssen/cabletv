@@ -30,6 +30,7 @@ import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -37,7 +38,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -230,6 +233,8 @@ fun SettingsScreen(
     settings: Settings,
     onSave: (Settings) -> Unit,
     startPane: SettingsPane,
+    /** On a phone, opens [startPane] itself instead of the list of sections. */
+    openPane: Boolean = false,
     channelCount: Int,
     allChannels: List<LiveChannel>,
     profiles: List<Profile>,
@@ -265,8 +270,11 @@ fun SettingsScreen(
     onRemovePhone: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
-    var pane by rememberSaveable { mutableStateOf(startPane) }
-    var narrowOpen by rememberSaveable { mutableStateOf(false) }
+    val touch = LocalTouch.current
+    // Setting up with a phone is for a TV. On the phone itself the fields are right here.
+    val panes = remember(touch) { SettingsPane.entries.filter { !touch || it != SettingsPane.Phone } }
+    var pane by rememberSaveable { mutableStateOf(if (startPane in panes) startPane else panes.first()) }
+    var narrowOpen by rememberSaveable { mutableStateOf(touch && openPane) }
     val drafts = remember { Drafts(settings) }
     val scope = rememberCoroutineScope()
     var liveBusy by remember { mutableStateOf(false) }
@@ -542,7 +550,8 @@ fun SettingsScreen(
 
     TabScaffold(Tab.Settings, nav, modifier = Modifier.background(Tv.Bg), backEnabled = !narrowOpen && !arrangingChannel) { narrow ->
         val side = gutter(narrow)
-        BackHandler(enabled = narrow && narrowOpen) { narrowOpen = false }
+        // Sideways on a phone the list is already in view, so Back leaves Settings.
+        BackHandler(enabled = narrowOpen && (narrow || touch)) { if (narrow) narrowOpen = false else nav.back() }
         BackHandler(enabled = arrangingChannel) { arrangingChannel = false }
 
         val paneContent: @Composable ColumnScope.() -> Unit = {
@@ -585,8 +594,8 @@ fun SettingsScreen(
 
         if (narrow) {
             if (!narrowOpen) {
-                Column(Modifier.fillMaxSize().padding(top = 60.dp).padding(horizontal = side).verticalScroll(rememberScrollState())) {
-                    SettingsPane.entries.forEach { p ->
+                Column(Modifier.fillMaxSize().padding(top = underTabs(60.dp)).padding(horizontal = side).verticalScroll(rememberScrollState())) {
+                    panes.forEach { p ->
                         PaneListItem(p, selected = false, Modifier.focusRequester(listRequesters.getValue(p))) {
                             pane = p
                             narrowOpen = true
@@ -595,28 +604,37 @@ fun SettingsScreen(
                 }
             } else {
                 key(pane) {
-                    Column(
-                        Modifier
-                            .fillMaxSize()
-                            .padding(top = 60.dp)
-                            .padding(horizontal = side)
-                            .then(if (lazyPane) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp))
-                    ) {
-                        paneContent()
+                    Column(Modifier.fillMaxSize().padding(top = if (touch) 0.dp else 60.dp)) {
+                        if (touch) {
+                            PaneHeader(if (arrangingChannel) "One channel" else pane.label) {
+                                if (arrangingChannel) arrangingChannel = false else narrowOpen = false
+                            }
+                        }
+                        Column(
+                            Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = side)
+                                .then(if (lazyPane) Modifier else Modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp))
+                        ) {
+                            CompositionLocalProvider(LocalPaneTitled provides touch) { paneContent() }
+                        }
                     }
                 }
             }
         } else {
-            Row(Modifier.fillMaxSize().padding(top = 62.dp)) {
+            val end = if (touch) 16.dp else side
+            Row(Modifier.fillMaxSize().padding(top = if (touch) 0.dp else 62.dp)) {
                 Column(
                     Modifier
-                        .padding(start = side - 12.dp)
-                        .width(262.dp)
+                        .padding(start = if (touch) 8.dp else side - 12.dp)
+                        .width(if (touch) 230.dp else 262.dp)
+                        // Sideways on a phone the list is taller than the screen.
+                        .then(if (touch) Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp) else Modifier)
                         .focusProperties { enter = { listRequesters.getValue(pane) } }
                         .focusGroup(),
                     verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
-                    SettingsPane.entries.forEach { p ->
+                    panes.forEach { p ->
                         PaneListItem(
                             p,
                             selected = p == pane,
@@ -624,8 +642,8 @@ fun SettingsScreen(
                             onFocus = { pane = p }
                         ) {
                             pane = p
-                            // OK on a section moves into it.
-                            focusManager.moveFocus(FocusDirection.Right)
+                            // OK on a section moves into it. A tap already shows it, and it stays open when the phone turns upright.
+                            if (touch) narrowOpen = true else focusManager.moveFocus(FocusDirection.Right)
                         }
                     }
                 }
@@ -640,9 +658,10 @@ fun SettingsScreen(
                             }
                             .focusGroup()
                             .then(
-                                if (lazyPane) Modifier.padding(end = side)
-                                else Modifier.verticalScroll(rememberScrollState()).padding(end = side, bottom = 24.dp)
+                                if (lazyPane) Modifier.padding(end = end)
+                                else Modifier.verticalScroll(rememberScrollState()).padding(end = end, bottom = 24.dp)
                             )
+                            .padding(top = if (touch) 12.dp else 0.dp)
                     ) {
                         paneContent()
                     }
@@ -652,11 +671,26 @@ fun SettingsScreen(
     }
 }
 
+/** True on a phone where the section's name is already in the header above it, so the section does not repeat it. */
+internal val LocalPaneTitled = staticCompositionLocalOf { false }
+
+/** The top of an open section on a phone: a back arrow to the list, and the section's name. */
+@Composable
+private fun PaneHeader(title: String, onBack: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Focusable(onClick = onBack, modifier = Modifier.size(TouchTarget), shape = CircleShape, contentAlignment = Alignment.Center) {
+            Icon(TvIcons.Back, contentDescription = "Back", modifier = Modifier.size(24.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        Text(title, style = TvType.Headline, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 @Composable
 private fun PaneListItem(p: SettingsPane, selected: Boolean, modifier: Modifier, onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
     Focusable(
         onClick = onClick,
-        modifier = modifier.fillMaxWidth().height(42.dp),
+        modifier = modifier.fillMaxWidth().height(if (LocalTouch.current) 52.dp else 42.dp),
         shape = RoundedCornerShape(10.dp),
         color = if (selected) Tv.Surface2 else Color.Transparent,
         onFocus = { if (it) onFocus?.invoke() },
@@ -672,8 +706,10 @@ private fun PaneListItem(p: SettingsPane, selected: Boolean, modifier: Modifier,
 
 @Composable
 internal fun PaneTitle(title: String, lead: String) {
-    Text(title, style = TvType.Headline)
-    Spacer(Modifier.height(4.dp))
+    if (!LocalPaneTitled.current) {
+        Text(title, style = TvType.Headline)
+        Spacer(Modifier.height(4.dp))
+    }
     Text(lead, style = TvType.Small, color = Tv.Ink2, modifier = Modifier.widthIn(max = 560.dp))
     Spacer(Modifier.height(14.dp))
 }
@@ -797,9 +833,9 @@ private fun LivePane(
         )
     }
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ButtonRow {
         PillButton(if (busy) "Checking" else "Check and save", onSave, icon = TvIcons.Check, enabled = !busy)
-        if (settings.hasLiveSource) ConfirmButton("Sign out", "Press again to sign out", onSignOut)
+        if (settings.hasLiveSource) ConfirmButton("Sign out", if (LocalTouch.current) "Tap again to sign out" else "Press again to sign out", onSignOut)
     }
     if (settings.hasLiveSource) {
         Spacer(Modifier.height(10.dp))
@@ -833,9 +869,9 @@ private fun LibraryPane(
         SettingsField("Password", drafts.jp, secret = true, placeholder = "Used once, never stored") { drafts.jp = it }
     }
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ButtonRow {
         PillButton(if (busy) "Signing in" else "Sign in", onSave, icon = TvIcons.Check, enabled = !busy)
-        if (signedIn) ConfirmButton("Sign out", "Press again to sign out", onSignOut)
+        if (signedIn) ConfirmButton("Sign out", if (LocalTouch.current) "Tap again to sign out" else "Press again to sign out", onSignOut)
     }
     Message(message)
     if (signedIn) {
@@ -914,7 +950,7 @@ private fun ChannelsPane(
                     SettingsNote("Connect live TV to hide, block, move, or group one channel.")
                 } else {
                     SettingsNote("Type a name, a group, or a channel number.")
-                    SettingsField("Find a channel", query, placeholder = "Name, group, or number") { query = it }
+                    SettingsField("Find a channel", query, placeholder = "Name, group, or number", keyboard = KeyboardType.Text) { query = it }
                 }
             }
         }
@@ -1017,7 +1053,7 @@ private fun ChannelPickRow(channel: LiveChannel, hidden: Boolean, blocked: Boole
     val marks = listOfNotNull(if (hidden) "Hidden" else null, if (blocked) "Blocked" else null).joinToString(", ")
     Focusable(
         onClick = onPick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = tapHeight(44.dp)),
         shape = RoundedCornerShape(10.dp),
         color = Tv.Surface,
         contentAlignment = Alignment.CenterStart
@@ -1048,7 +1084,7 @@ private fun ProfilesPane(
     onRemove: (String) -> Unit,
     showToast: (String) -> Unit
 ) {
-    PaneTitle("Profiles", "Each person gets their own favorites, recently watched channels and resume points. Switch from the name at the top right.")
+    PaneTitle("Profiles", "Each person gets their own favorites, recently watched channels and resume points. ${if (LocalTouch.current) "Switch here, or from the circle at the top of Home." else "Switch from the name at the top right."}")
     var newName by remember { mutableStateOf("") }
     val rowFocus = remember { mutableMapOf<String, FocusRequester>() }
     // A removed row takes the highlight with it, so it moves to the profile next to it.
@@ -1069,7 +1105,7 @@ private fun ProfilesPane(
                             onSwitch(p.id)
                             showToast("Switched to ${p.name}")
                         },
-                        modifier = Modifier.weight(1f).height(46.dp).focusRequester(requester),
+                        modifier = Modifier.weight(1f).height(tapHeight(46.dp)).focusRequester(requester),
                         shape = RoundedCornerShape(10.dp),
                         color = Tv.Surface,
                         contentAlignment = Alignment.CenterStart
@@ -1078,11 +1114,11 @@ private fun ProfilesPane(
                             Avatar(p.name, Modifier.size(26.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(p.name, style = TvType.BodyStrong, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (p.id == activeId) "Watching now" else "Switch to this profile", style = TvType.Caption, color = ink3)
+                            Text(if (p.id == activeId) "Watching now" else if (LocalTouch.current) "Switch" else "Switch to this profile", style = TvType.Caption, color = ink3)
                         }
                     }
                     if (p.id != ProfileStore.DEFAULT_ID) {
-                        ConfirmButton("Remove", "Press again", {
+                        ConfirmButton("Remove", if (LocalTouch.current) "Tap again" else "Press again", {
                             focusAfterRemove = (profiles.getOrNull(i + 1) ?: profiles.getOrNull(i - 1))?.id
                             onRemove(p.id)
                         })
@@ -1092,7 +1128,7 @@ private fun ProfilesPane(
         }
     }
     Spacer(Modifier.height(16.dp))
-    SettingsField("New profile name", newName) { newName = it }
+    SettingsField("New profile name", newName, keyboard = KeyboardType.Text) { newName = it }
     Spacer(Modifier.height(10.dp))
     PillButton("Add profile", {
         onAdd(newName)
@@ -1148,7 +1184,7 @@ private fun LockPane(
                 PaneTitle("Parental lock", "The PIN opens Settings. Groups marked below also need it before they play. Choose how long one correct PIN keeps them open.")
                 if (pinSet) StatusChip("On. Settings and locked groups need the PIN.", ok = true) else StatusChip("Off. Anyone can open Settings.", ok = false)
                 Spacer(Modifier.height(14.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                ButtonRow {
                     if (pinSet) {
                         PillButton("Change PIN", onSetPin, icon = TvIcons.Lock)
                         PillButton("Turn off", onRemovePin)
@@ -1195,7 +1231,7 @@ private fun BackupPane(
         modifier = Modifier.widthIn(max = 560.dp)
     )
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ButtonRow {
         PillButton(if (busy) "Working" else "Backup now", onBackup, icon = TvIcons.Download, enabled = !busy)
         PillButton(if (busy) "Working" else "Restore backup", onRestore, icon = TvIcons.Check, enabled = !busy)
     }
@@ -1291,14 +1327,15 @@ private fun RecordingsPane(fallbackFocus: FocusRequester) {
     }
     Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionLabel("Reminders")
-        SettingsNote("A reminder only appears while the app is open. Waking the device keeps the box from sleeping while the reminder is on screen.")
+        val device = if (LocalTouch.current) "phone" else "box"
+        SettingsNote("A reminder only appears while the app is open. Waking the device keeps the $device from sleeping while the reminder is on screen.")
         IntSetting("Remind before", player.options.remindLeadMin, "Minutes", 1..120) { n ->
             player.update { it.copy(remindLeadMin = n) }
         }
         IntSetting("Reminder stays", player.options.reminderPopupSec, "Seconds", 5..120) { n ->
             player.update { it.copy(reminderPopupSec = n) }
         }
-        SwitchRow("Keep the box awake", "While the reminder is showing", player.options.reminderWakesDevice) {
+        SwitchRow("Keep the $device awake", "While the reminder is showing", player.options.reminderWakesDevice) {
             player.update { it.copy(reminderWakesDevice = !it.reminderWakesDevice) }
         }
     }
@@ -1397,23 +1434,25 @@ private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Setti
         }
     }
 
+    val touch = LocalTouch.current
     PaneTitle(
         "Home Assistant",
-        "Home Assistant can see what is playing on this TV and turn on a channel. Paste the URL of an automation's Webhook trigger here, or send it from the phone setup page."
+        if (touch) "Home Assistant can see what is playing on this phone. Paste the URL of an automation's Webhook trigger here."
+        else "Home Assistant can see what is playing on this TV and turn on a channel. Paste the URL of an automation's Webhook trigger here, or send it from the phone setup page."
     )
     StatusChip(if (connected) "Telling Home Assistant what is playing" else "Not set up", ok = connected)
     Spacer(Modifier.height(12.dp))
     SettingsField("Webhook URL", drafts.ha, placeholder = "http://homeassistant.local:8123/api/webhook/...", display = ::displayHost) { drafts.ha = it }
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ButtonRow {
         PillButton("Save", { save() }, icon = TvIcons.Check)
         PillButton(if (busy) "Sending" else "Send test", { sendTest() }, enabled = !busy)
     }
     Message(message)
 
-    SectionLabel("This TV", Modifier.padding(top = 22.dp, bottom = 6.dp))
+    SectionLabel(if (touch) "This phone" else "This TV", Modifier.padding(top = 22.dp, bottom = 6.dp))
     Text(
-        "Reports itself as \"$device\". The name comes from the TV's own settings, under About, Device name.",
+        "Reports itself as \"$device\". The name comes from the ${if (touch) "phone" else "TV"}'s own settings, under About, Device name.",
         style = TvType.Small,
         color = Tv.Ink2,
         modifier = Modifier.widthIn(max = 560.dp)
@@ -1421,7 +1460,8 @@ private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Setti
 
     SectionLabel("Channel links", Modifier.padding(top = 22.dp, bottom = 6.dp))
     Text(
-        "Home Assistant opens these with the Android TV Remote integration. They start the app if it is closed.",
+        if (touch) "Opening one of these on this phone starts the app on that channel."
+        else "Home Assistant opens these with the Android TV Remote integration. They start the app if it is closed.",
         style = TvType.Small,
         color = Tv.Ink2,
         modifier = Modifier.widthIn(max = 560.dp)
@@ -1436,6 +1476,13 @@ private fun HomeAssistantPane(settings: Settings, drafts: Drafts, onSave: (Setti
 
 @Composable
 private fun LinkExample(link: String, meaning: String) {
+    if (LocalTouch.current) {
+        Column(Modifier.padding(bottom = 4.dp)) {
+            Text(link, style = TvType.SmallStrong.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace))
+            Text(meaning, style = TvType.Small, color = Tv.Ink2)
+        }
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
             link,
@@ -1469,7 +1516,7 @@ private fun UpdatesPane(
         StatusChip("You have build ${BuildConfig.VERSION_CODE}", ok = true)
     }
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    ButtonRow {
         if (update != null) {
             PillButton(
                 if (installing) "Downloading" else "Install build ${update.versionCode}",
@@ -1525,11 +1572,19 @@ private fun ConfirmButton(label: String, confirmLabel: String, onConfirm: () -> 
 /** A labelled on and off switch. The whole row is one target, so OK flips it. */
 @Composable
 fun SwitchRow(label: String, sub: String?, checked: Boolean, onToggle: () -> Unit) {
-    Focusable(onClick = onToggle, modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp), shape = RoundedCornerShape(10.dp), color = Tv.Surface, contentAlignment = Alignment.CenterStart) {
+    Focusable(onClick = onToggle, modifier = Modifier.fillMaxWidth().heightIn(min = tapHeight(44.dp)), shape = RoundedCornerShape(10.dp), color = Tv.Surface, contentAlignment = Alignment.CenterStart) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                if (sub != null) Text("  ·  $sub", style = TvType.Small, color = ink3, maxLines = 1)
+            if (LocalTouch.current) {
+                // A phone is too narrow for both on one line.
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = TvType.BodyStrong, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    if (sub != null) Text(sub, style = TvType.Small, color = ink3, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (sub != null) Text("  ·  $sub", style = TvType.Small, color = ink3, maxLines = 1)
+                }
             }
             Spacer(Modifier.width(12.dp))
             val focused = LocalFocused.current
@@ -1560,8 +1615,14 @@ fun SettingsField(
     /** How the row shows the value when it is not being edited. Editing always shows the full value. */
     display: ((String) -> String)? = null,
     onEditingFinished: (() -> Unit)? = null,
+    /** The keyboard a phone opens. A TV always uses the one for addresses. */
+    keyboard: KeyboardType = KeyboardType.Uri,
     onChange: (String) -> Unit
 ) {
+    if (LocalTouch.current) {
+        TouchField(label, value, secret, placeholder, display, onEditingFinished, keyboard, onChange)
+        return
+    }
     var editing by remember { mutableStateOf(false) }
     val row = remember { FocusRequester() }
     val input = remember { FocusRequester() }
@@ -1586,7 +1647,7 @@ fun SettingsField(
 
     Focusable(
         onClick = { editing = true },
-        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).focusRequester(row),
+        modifier = Modifier.fillMaxWidth().heightIn(min = tapHeight(44.dp)).focusRequester(row),
         shape = RoundedCornerShape(10.dp),
         color = if (editing) Tv.Surface3 else Tv.Surface,
         contentAlignment = Alignment.CenterStart
@@ -1624,6 +1685,97 @@ fun SettingsField(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text("Edit", style = TvType.Caption, color = ink3)
+            }
+        }
+    }
+}
+
+/**
+ * [SettingsField] for a phone: the label sits above the value, so a narrow screen keeps its width for
+ * what is typed. A tap opens the keyboard. Done, Back or tapping another field finishes.
+ */
+@Composable
+private fun TouchField(
+    label: String,
+    value: String,
+    secret: Boolean,
+    placeholder: String,
+    display: ((String) -> String)?,
+    onEditingFinished: (() -> Unit)?,
+    keyboard: KeyboardType,
+    onChange: (String) -> Unit
+) {
+    var editing by remember { mutableStateOf(false) }
+    var field by remember { mutableStateOf(TextFieldValue(value)) }
+    val finished by rememberUpdatedState(onEditingFinished)
+
+    fun finish() {
+        if (!editing) return
+        editing = false
+        finished?.invoke()
+    }
+
+    BackHandler(enabled = editing) { finish() }
+    Focusable(
+        onClick = {
+            if (!editing) {
+                field = TextFieldValue(value, TextRange(value.length))
+                editing = true
+            }
+        },
+        modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
+        shape = RoundedCornerShape(10.dp),
+        color = if (editing) Tv.Surface3 else Tv.Surface,
+        contentAlignment = Alignment.CenterStart
+    ) {
+        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = TvType.Caption, color = if (editing) Tv.Accent else Tv.Ink2)
+                Spacer(Modifier.height(2.dp))
+                if (editing) {
+                    val input = remember { FocusRequester() }
+                    // Losing focus also happens once before the field first gets it, which does not count.
+                    var hadFocus by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { runCatching { input.requestFocus() } }
+                    BasicTextField(
+                        value = field,
+                        onValueChange = { new ->
+                            val changed = new.text != field.text
+                            field = new
+                            if (changed) onChange(new.text)
+                        },
+                        singleLine = true,
+                        textStyle = TvType.Section.copy(color = Tv.Ink),
+                        cursorBrush = SolidColor(Tv.Accent),
+                        visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
+                        keyboardOptions = KeyboardOptions(
+                            autoCorrectEnabled = false,
+                            keyboardType = if (secret) KeyboardType.Password else keyboard,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = { finish() }),
+                        modifier = Modifier.fillMaxWidth().focusRequester(input).onFocusChanged {
+                            if (it.isFocused) hadFocus = true else if (hadFocus) finish()
+                        }
+                    )
+                } else {
+                    Text(
+                        when {
+                            value.isEmpty() -> placeholder.ifEmpty { "Not set" }
+                            secret -> "•".repeat(value.length.coerceAtMost(16))
+                            display != null -> display(value)
+                            else -> value
+                        },
+                        style = if (value.isEmpty()) TvType.Body else TvType.Section,
+                        color = if (value.isEmpty()) Tv.Ink3 else Tv.Ink,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            if (!editing) {
+                Spacer(Modifier.width(10.dp))
+                Text("Edit", style = TvType.Caption, color = Tv.Ink3)
             }
         }
     }

@@ -1,11 +1,14 @@
 package com.dallas.cabletv.ui
 
 import android.graphics.Bitmap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -171,6 +174,10 @@ fun WelcomeScreen(
     onReceived: (Map<String, String>) -> Unit,
     onUseRemote: () -> Unit
 ) {
+    if (LocalTouch.current) {
+        TouchWelcome(onUseRemote)
+        return
+    }
     val (code, problem, open) = rememberPhoneSignIn(autoStart = true, onReceived = onReceived)
     val codeButton = remember { FocusRequester() }
     LaunchedEffect(Unit) {
@@ -236,6 +243,37 @@ fun WelcomeScreen(
                 Box(Modifier.weight(1f)) { steps() }
                 Spacer(Modifier.width(40.dp))
                 card()
+            }
+        }
+    }
+}
+
+/**
+ * The first screen on a phone with nothing set up. There is no code to scan with the phone in hand, so
+ * it goes to the sign-in fields, or to My TVs, where Sync copies the setup from a TV.
+ */
+@Composable
+private fun TouchWelcome(onSignIn: () -> Unit) {
+    val openMyTvs = LocalOpenMyTvs.current
+    BackHandler(enabled = openMyTvs != null) { openMyTvs?.invoke() }
+    BoxWithConstraints(Modifier.fillMaxSize().background(Tv.Bg)) {
+        Box(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(Modifier.widthIn(max = 470.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Brand(large = true)
+                Spacer(Modifier.height(4.dp))
+                Text("Add your TV service", style = TvType.Display)
+                Text("Sign in to your TV provider or Jellyfin to watch on this phone.", style = TvType.Body.copy(fontSize = 15.sp), color = Tv.Ink2)
+                if (openMyTvs != null) {
+                    Text("Already set up on a TV? Pair with it in My TVs, then use Sync to copy its setup here.", style = TvType.Body.copy(fontSize = 15.sp), color = Tv.Ink2)
+                }
+                Spacer(Modifier.height(4.dp))
+                ButtonRow {
+                    PillButton("Sign in", onSignIn, icon = TvIcons.Check)
+                    if (openMyTvs != null) PillButton("Copy from a TV", openMyTvs, icon = TvIcons.Tv)
+                }
             }
         }
     }

@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -19,7 +20,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -38,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -187,6 +191,8 @@ private fun hiddenTermsOf(raw: String): List<String> = raw.split(',').map { it.t
 fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val openMyTvs = LocalOpenMyTvs.current
+    KeyboardMakesRoom()
     var settings by remember { mutableStateOf(store.load()) }
     val playerOptionsStore = remember { PlayerOptionsStore(context) }
     var playerOptions by remember { mutableStateOf(playerOptionsStore.load()) }
@@ -217,6 +223,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // Where a movie page was opened from, so Back returns there.
     var vodOrigin by remember { mutableStateOf(Screen.OnDemand) }
     var settingsPane by remember { mutableStateOf(SettingsPane.Phone) }
+    // True when a button asked for that section, so a phone opens it instead of the list of sections.
+    var settingsDirect by remember { mutableStateOf(false) }
     // The category picked in the guide or the channel list. Both show the same one.
     // Saved, so the guide and channel list open on the same category after a restart.
     var channelGroup by remember { mutableStateOf(ChannelGroupStore.load(context, GROUP_ALL)) }
@@ -968,7 +976,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 "Allow installs from this app on the next screen. The update continues when you come back."
             } catch (e: Exception) {
                 pendingInstall = null
-                "This TV did not open the setting. In Android settings, allow Cable TV to install unknown apps, then press Install again."
+                if (openMyTvs != null) "This phone did not open the setting. In Android settings, allow Cable TV to install unknown apps, then tap Install again."
+                else "This TV did not open the setting. In Android settings, allow Cable TV to install unknown apps, then press Install again."
             }
             return
         }
@@ -1297,9 +1306,11 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val pairedPhones by pairedPhonesFlow.collectAsState()
 
     var exitAt by remember { mutableLongStateOf(0L) }
-    val openMyTvs = LocalOpenMyTvs.current
     val nav = NavActions(
-        select = { tab -> go(tab.toScreen()) },
+        select = { tab ->
+            settingsDirect = false
+            go(tab.toScreen())
+        },
         back = {
             // Live TV returns here. Leaving the app can ask for a second Back, so one press does not close it.
             if (screen != Screen.Home) {
@@ -1431,6 +1442,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onReceived = { welcomeReceived(it) },
                         onUseRemote = {
                             settingsPane = SettingsPane.Live
+                            settingsDirect = true
                             go(Screen.Settings)
                         }
                     )
@@ -1469,6 +1481,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         onReload = { channelReload++ },
                         onOpenSettings = {
                             settingsPane = SettingsPane.Live
+                            settingsDirect = true
                             go(Screen.Settings)
                         }
                     )
@@ -1500,6 +1513,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         },
                         onSetUp = {
                             settingsPane = SettingsPane.Live
+                            settingsDirect = true
                             go(Screen.Settings)
                         }
                     )
@@ -1571,6 +1585,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         nav = nav,
                         query = searchQuery,
                         onType = { key -> searchQuery = typedQuery(searchQuery, key) },
+                        onQuery = { searchQuery = it },
                         channels = channels,
                         favorites = favorites,
                         profileId = profileId,
@@ -1603,6 +1618,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                             settings = updated
                         },
                         startPane = settingsPane,
+                        openPane = settingsDirect,
                         channelCount = channels.size,
                         allChannels = loadedChannels,
                         profiles = profiles,
@@ -1681,6 +1697,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 onManage = {
                     showProfiles = false
                     settingsPane = SettingsPane.Profiles
+                    settingsDirect = true
                     go(Screen.Settings)
                 },
                 onClose = { showProfiles = false },
@@ -1820,7 +1837,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     firedReminders = firedReminders + reminderKey(reminder)
                     dueReminder = null
                 },
-                modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp).zIndex(5f)
+                modifier = Modifier.align(Alignment.TopCenter).padding(top = 24.dp).then(if (LocalTouch.current) Modifier.padding(horizontal = 16.dp).widthIn(max = 460.dp) else Modifier).zIndex(5f)
             )
         }
 
@@ -1828,7 +1845,8 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             visible = toast != null,
             enter = fadeIn(),
             exit = fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp).zIndex(5f)
+            // Above the tabs along the bottom of a phone.
+            modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (LocalTouch.current) 76.dp else 28.dp).then(if (LocalTouch.current) Modifier.padding(horizontal = 16.dp) else Modifier).zIndex(5f)
         ) {
             Text(
                 toast.orEmpty(),
@@ -1842,6 +1860,21 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                     .padding(horizontal = 18.dp, vertical = 10.dp)
             )
         }
+    }
+}
+
+/**
+ * On a phone, the keyboard shrinks the app instead of covering it, so what is being typed and the
+ * results stay in view. The setting goes back to what it was when this leaves the screen.
+ */
+@Composable
+private fun KeyboardMakesRoom() {
+    if (!LocalTouch.current) return
+    val window = LocalContext.current.activity()?.window ?: return
+    DisposableEffect(window) {
+        val before = window.attributes.softInputMode
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        onDispose { window.setSoftInputMode(before) }
     }
 }
 
@@ -1900,7 +1933,7 @@ private fun ReminderPopup(reminder: Reminder, onWatch: () -> Unit, onDismiss: ()
             .padding(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text("${reminder.title} is starting on ${reminder.channelName}", style = TvType.BodyStrong)
+        Text("${reminder.title} is starting on ${reminder.channelName}", style = TvType.BodyStrong, textAlign = if (LocalTouch.current) TextAlign.Center else null)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton("Watch", onWatch, modifier = Modifier.focusRequester(watch))
@@ -1947,6 +1980,7 @@ private fun UpdatePrompt(
                 .clip(RoundedCornerShape(16.dp))
                 .background(Tv.Surface3)
                 .pointerInput(Unit) { detectTapGestures { } }
+                .then(if (LocalTouch.current) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(22.dp)
         ) {
             Text("A new version is ready", style = TvType.Title)
@@ -1961,7 +1995,7 @@ private fun UpdatePrompt(
                 Text(message, style = TvType.SmallStrong, color = Tv.Ink2)
             }
             Spacer(Modifier.height(16.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            ButtonRow {
                 PillButton(
                     if (busy) "Downloading" else "Install now",
                     onInstall,
@@ -1986,6 +2020,7 @@ private fun ProfilePicker(
     modifier: Modifier = Modifier
 ) {
     BackHandler { onClose() }
+    val touch = LocalTouch.current
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -2001,10 +2036,11 @@ private fun ProfilePicker(
             Modifier
                 .align(Alignment.TopEnd)
                 .trapFocus()
-                .padding(top = 52.dp, end = 32.dp)
-                .width(250.dp)
+                .padding(top = if (touch) 16.dp else 52.dp, end = if (touch) 16.dp else 32.dp, bottom = if (touch) 16.dp else 0.dp)
+                .width(if (touch) 290.dp else 250.dp)
                 .clip(RoundedCornerShape(14.dp))
                 .background(Tv.Surface2)
+                .then(if (touch) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                 .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -2012,7 +2048,7 @@ private fun ProfilePicker(
             profiles.forEach { p ->
                 Focusable(
                     onClick = { onPick(p.id) },
-                    modifier = (if (p.id == activeId) Modifier.focusRequester(first) else Modifier).fillMaxWidth().height(44.dp),
+                    modifier = (if (p.id == activeId) Modifier.focusRequester(first) else Modifier).fillMaxWidth().height(tapHeight(44.dp)),
                     shape = RoundedCornerShape(10.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
@@ -2024,7 +2060,7 @@ private fun ProfilePicker(
                     }
                 }
             }
-            Focusable(onClick = onManage, modifier = Modifier.fillMaxWidth().height(40.dp), shape = RoundedCornerShape(10.dp), contentAlignment = Alignment.CenterStart) {
+            Focusable(onClick = onManage, modifier = Modifier.fillMaxWidth().height(tapHeight(40.dp)), shape = RoundedCornerShape(10.dp), contentAlignment = Alignment.CenterStart) {
                 Text("Manage profiles", style = TvType.SmallStrong, color = ink2, modifier = Modifier.padding(start = 48.dp))
             }
         }
