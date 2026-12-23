@@ -12,24 +12,28 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
 import com.dallas.cabletv.ui.Tv
 import com.dallas.cabletv.ui.TvType
 
 /**
- * Shown before the phone starts watching when a newer build is out. The person can install it
- * first, watch the current build, or stay on My TVs.
+ * Shown when a newer build is out: when the phone app opens, with Install now and Later, or, with
+ * [beforeWatch], before the phone starts watching. Then the person can install it first, watch the
+ * current build, or stay on My TVs.
  */
 @Composable
 fun UpdateOfferDialog(
     release: AppUpdater.Release,
+    beforeWatch: Boolean,
     busy: Boolean,
     note: String?,
     onInstall: () -> Unit,
     onWatch: () -> Unit,
+    onLater: () -> Unit,
     onCancel: () -> Unit
 ) {
-    Dialog(onDismissRequest = { if (!busy) onCancel() }) {
+    Dialog(onDismissRequest = { if (!busy) { if (beforeWatch) onCancel() else onLater() } }) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -39,20 +43,28 @@ fun UpdateOfferDialog(
         ) {
             Text("A newer build is out", style = TvType.Section, color = Tv.Ink)
             Text(
-                "Build ${release.versionCode} is ready. Install it before you watch, or watch the build you have now.",
+                if (beforeWatch) {
+                    "Build ${release.versionCode} is ready. Install it before you watch, or watch the build you have now."
+                } else {
+                    "Build ${release.versionCode} is ready. You have build ${BuildConfig.VERSION_CODE}."
+                },
                 style = TvType.Body,
                 color = Tv.Ink2
             )
             note?.let { SectionCard(null) { MessageLine(it, error = true) } }
             PrimaryButton(
-                if (busy) "Downloading..." else "Install and then watch",
+                if (busy) "Downloading..." else if (beforeWatch) "Install and then watch" else "Install now",
                 onClick = onInstall,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !busy
             )
-            SecondaryButton("Watch this build", onClick = onWatch, modifier = Modifier.fillMaxWidth(), enabled = !busy)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QuietButton("Cancel", onClick = onCancel, enabled = !busy)
+            if (beforeWatch) {
+                SecondaryButton("Watch this build", onClick = onWatch, modifier = Modifier.fillMaxWidth(), enabled = !busy)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QuietButton("Cancel", onClick = onCancel, enabled = !busy)
+                }
+            } else {
+                SecondaryButton("Later", onClick = onLater, modifier = Modifier.fillMaxWidth(), enabled = !busy)
             }
         }
     }

@@ -4,7 +4,6 @@ import android.content.Context
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.pm.PackageInfoCompat
-import com.dallas.cabletv.data.SettingsStore
 import com.dallas.cabletv.data.companion.CompanionIdentity
 import com.dallas.cabletv.data.companion.CompanionProtocol
 import com.dallas.cabletv.data.companion.IdentityRole
@@ -16,8 +15,11 @@ import com.dallas.cabletv.data.companion.client.PHONE_SYNC_ID
 import com.dallas.cabletv.data.companion.client.TvCopy
 import com.dallas.cabletv.data.companion.client.TvCopyStore
 import com.dallas.cabletv.data.companion.client.mergedPhoneCopy
-import com.dallas.cabletv.data.companion.client.newerPhoneLogins
-import com.dallas.cabletv.data.companion.client.phoneLogins
+import com.dallas.cabletv.data.companion.client.newerPhoneSections
+import com.dallas.cabletv.data.companion.client.PhoneStores
+import com.dallas.cabletv.data.companion.client.phoneSections
+import com.dallas.cabletv.data.companion.client.rememberedSections
+import com.dallas.cabletv.data.companion.client.SyncChoice
 import com.dallas.cabletv.data.companion.client.phoneSyncFile
 import com.dallas.cabletv.data.companion.client.syncFileWithSections
 import com.dallas.cabletv.data.companion.client.syncSectionKeys
@@ -58,10 +60,10 @@ sealed interface PairUi {
 }
 
 /**
- * What this phone can copy to a TV. [data] is null when it has nothing. [ownLogins] is true when the
- * logins are the ones this phone watches with, and [copySavedAtMs] is when its saved copy was made.
+ * What this phone can copy to a TV. [data] is null when it has nothing. [ownParts] names
+ * the parts that come from the phone's own setup, and [copySavedAtMs] is when its saved copy was made.
  */
-class PhoneSource(val data: JSONObject?, val ownLogins: Boolean, val copySavedAtMs: Long?)
+class PhoneSource(val data: JSONObject?, val ownParts: List<String>, val copySavedAtMs: Long?)
 
 /** A PIN dialog that is waiting for an answer. Complete [answer] with the PIN, or null to cancel. */
 class PinPrompt(val tvName: String, val wasWrong: Boolean, val answer: CompletableDeferred<String?>)
@@ -78,8 +80,8 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
     /** This phone's copies of each TV's setup. */
     val copies = TvCopyStore(appContext)
 
-    /** The settings Watch on this phone uses. */
-    private val phoneSettings by lazy { SettingsStore(appContext) }
+    /** The setup Watch on this phone uses. */
+    private val phoneStores by lazy { PhoneStores(appContext) }
     private val discovery = TvDiscovery(appContext)
 
     private val _syncReview = MutableStateFlow<SyncPlan?>(null)
@@ -292,13 +294,14 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
     }
 
     /**
-     * What copying from this phone sends now. Logins changed on the phone since logins were last copied
-     * to it win over the saved copy. Everything else comes from the copy.
+     * What copying from this phone sends now. Anything changed on the phone since that part was last
+     * copied to it wins over the saved copy. Everything else comes from the copy.
      */
     fun phoneSource(): PhoneSource {
         val saved = copies.saved(PHONE_SYNC_ID)
-        val newer = newerPhoneLogins(phoneLogins(phoneSettings.load()), saved?.phoneLogins)
-        return PhoneSource(phoneSyncFile(saved?.data, newer), newer.length() > 0, saved?.savedAtMs)
+        val newer = newerPhoneSections(phoneSections(phoneStores), saved?.phoneSeen)
+        val own = SyncChoice.ALL.filter { newer.has(it.key) }.map { it.label }
+        return PhoneSource(phoneSyncFile(saved?.data, newer), own, saved?.savedAtMs)
     }
 
     /**
@@ -312,7 +315,9 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
         val held = syncSectionKeys(data)
         val chosen = sections.filter { it in held }
         require(chosen.isNotEmpty()) { "This phone has none of the parts you chose." }
-        return startSync(syncFileWithSections(data, chosen), to, chosen, "Copy from this phone to ${to.name}")
+        val messages = startSync(syncFileWithSections(data, chosen), to, chosen, "Copy from this phone to ${to.name}")
+        val missing = SyncChoice.ALL.filter { it.key in sections && it.key !in held }.joinToString(", ") { it.label }
+        return if (missing.isEmpty()) messages else messages + "Not set up on this phone, so not copied: $missing."
     }
 
     /**
@@ -323,7 +328,7 @@ class CompanionModel(context: Context, private val scope: CoroutineScope) {
         require(sections.isNotEmpty()) { "Choose what to copy." }
         val exported = withTv(from) { runner().exportFrom(from, it, sections) }
         val old = copies.saved(PHONE_SYNC_ID)
-        val seen = if (CompanionProtocol.Sections.LOGINS in sections) phoneLogins(phoneSettings.load()) else old?.phoneLogins
+        val seen = rememberedSections(old?.phoneSeen, phoneSections(phoneStores), sections)
         copies.save(TvCopy(PHONE_SYNC_ID, "This phone", System.currentTimeMillis(), mergedPhoneCopy(old?.data, exported), seen))
         return listOf("Copy saved on this phone.")
     }

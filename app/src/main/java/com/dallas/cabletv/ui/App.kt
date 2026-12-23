@@ -46,6 +46,8 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.dallas.cabletv.BuildConfig
 import com.dallas.cabletv.data.AppUpdater
+import com.dallas.cabletv.data.UPDATE_RECHECK_MS
+import com.dallas.cabletv.data.UpdateSnooze
 import com.dallas.cabletv.data.BackupStore
 import com.dallas.cabletv.data.ChannelCache
 import com.dallas.cabletv.data.ChannelGroupStore
@@ -131,9 +133,6 @@ import kotlin.math.roundToInt
 
 /** How often the guide is downloaded again while the app is open. */
 private const val GUIDE_REFRESH_MS = 60 * 60 * 1000L
-
-/** Opening the app looks for a new build at most this often. */
-private const val UPDATE_RECHECK_MS = 60 * 60 * 1000L
 
 /** How often what is playing is told to Android and Home Assistant again, so a new show is picked up. */
 private const val NOW_PLAYING_REFRESH_MS = 20_000L
@@ -943,7 +942,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 .onSuccess { found ->
                     // A check that runs while a download is going keeps the build being installed.
                     if (!updateInstalling) update = found
-                    if (found != null && !manual) updatePrompt = found
+                    if (found != null && !manual && !UpdateSnooze.shared.active(SystemClock.elapsedRealtime())) updatePrompt = found
                     updateMessage = when {
                         found != null -> null
                         manual -> "You have the latest build."
@@ -1779,6 +1778,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                 busy = updateInstalling,
                 onInstall = { installUpdate(release) { updatePrompt = null } },
                 onLater = {
+                    UpdateSnooze.shared.later(updateCheckedAt)
                     updatePrompt = null
                     updateMessage = null
                 },

@@ -47,7 +47,7 @@ The screens are laid out for Android TV's 960 by 540 grid, with one typeface (Fi
 3. Phone: pick your phone at the top and press Run.
 4. Android TV: build the APK with **Build > Build Bundle(s) / APK(s) > Build APK(s)**. The file is at `app/build/outputs/apk/debug/app-debug.apk`.
 
-When the app opens and a newer build is out, it offers it on screen with Install now and Later. Later puts it away until the app is opened again an hour or more later. The app looks at most once an hour, and Settings, Updates can always check by hand.
+When the app opens, on a TV or a phone, and a newer build is out, it offers it on screen with Install now and Later. Later puts it away until the app is opened again an hour or more later. The app looks at most once an hour, and Settings, Updates can always check by hand.
 
 In-app updates only work with the release build: the `cabletv-release-apk` artifact from the CI run, or the APK attached to a GitHub release. A debug build is signed with a different key, so Android will not install a release update over it. Use the debug build for development.
 
@@ -170,7 +170,7 @@ On a phone, Cable TV opens on **My TVs** instead of live TV. A `cabletv:` link s
 - **Remote**: what is playing, the D-pad and OK, Back, Guide, Info, Last, channel up and down, play/pause, a number pad and your favorites. It works while Cable TV is on the TV screen.
 - **Power and volume**: **Set up power and volume** pairs the phone with the TV's own Android TV remote, using a 6-character code the TV shows. Then power, volume and Home work, the keys work in any app, and **Open Cable TV** starts the app when it is closed.
 - **Settings**: the TV's live TV login, guide link, Jellyfin sign in, channel list and Home Assistant webhook, typed on the phone. The phone asks for the TV's PIN when it has one.
-- **Sync**: copies logins, channel customizations, favorites and the parental lock from one TV to another, with a box for each. The webhook, last channel, recents, resume points and paired phones stay with each TV. This phone can be either end: it sends the logins it watches with, and anything else from the last copy it took from a TV.
+- **Sync**: copies logins, channel customizations, favorites and the parental lock from one TV to another, with a box for each. The webhook, last channel, recents, resume points and paired phones stay with each TV. This phone can be either end: it sends whatever was changed on the phone itself, and the rest from the last copy it took from a TV.
 
 The connection is encrypted. Pairing ties the phone and the TV to each other's certificate, so neither talks to anything else in its place, and logins only travel over that paired connection. The protocol is in [docs/companion-protocol.md](docs/companion-protocol.md), and how it was built and checked is in [docs/companion-build-log.md](docs/companion-build-log.md).
 

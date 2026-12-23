@@ -10,6 +10,28 @@ import org.json.JSONArray
 import java.io.File
 import java.util.concurrent.TimeUnit
 
+/** Opening the app looks for a new build at most this often. */
+const val UPDATE_RECHECK_MS = 60 * 60 * 1000L
+
+/**
+ * Remembers that the person chose Later. My TVs and the TV app share it, so putting an update off
+ * in one does not bring the same offer up in the other. Times are from the device's running clock.
+ */
+class UpdateSnooze {
+    @Volatile private var checkedAt: Long? = null
+
+    /** Puts the offer from the check made at [checkedAt] away until the next check is due. */
+    fun later(checkedAt: Long) {
+        this.checkedAt = checkedAt
+    }
+
+    fun active(now: Long): Boolean = checkedAt?.let { now - it < UPDATE_RECHECK_MS } ?: false
+
+    companion object {
+        val shared = UpdateSnooze()
+    }
+}
+
 /**
  * Checks the public GitHub repo for a newer build and installs it.
  * Each release is tagged build-<number>, where the number is the versionCode.
