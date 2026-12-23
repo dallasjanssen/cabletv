@@ -108,7 +108,7 @@ Every message has a `type`. Requests from the phone also have `id`.
 | `get_grid` `{group, start_ms, offset?, limit?}` | `grid` `{groups, group, start_ms, end_ms, total, channels}` | Browsing, no PIN. The guide as the TV draws it. See Browsing the TV. |
 | `search` `{query}` | `results` `{channels, titles}` | Browsing, no PIN. Up to 40 of each. |
 | `get_library` `{kind, offset?, limit?}` | `library` `{items, total}` | Browsing, no PIN. `kind` is `movies` or `series`. Up to 100 per page. |
-| `open_title` `{source, media_type, id}` | `ok` | Opens a movie or show on the TV. The TV asks for its PIN when the title is locked. |
+| `open_title` `{source, media_type, title_id}` | `ok` | Opens a movie or show on the TV. The TV asks for its PIN when the title is locked. |
 
 Every message except `hello`, `pair_start`, `pair_finish` and `ping` answers `not_paired` until the
 phone has paired.

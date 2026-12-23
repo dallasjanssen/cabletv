@@ -226,7 +226,8 @@ class MessageRouter(
     }
 
     private fun openTitle(re: Int?, msg: JSONObject): JSONObject {
-        val id = msg.optString("id")
+        // Not "id": that is the request's own number.
+        val id = msg.optString("title_id")
         if (id.isEmpty()) return fail(re, Errors.BAD_REQUEST, "That title is not known.")
         val found = backend.openTitle(msg.optString("source"), msg.optString("media_type"), id)
         if (!found) return fail(re, Errors.BAD_REQUEST, "That title is not on the TV any more.")

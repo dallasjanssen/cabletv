@@ -2,6 +2,9 @@ package com.dallas.cabletv.data.companion.server
 
 import com.dallas.cabletv.data.companion.CompanionProtocol
 import com.dallas.cabletv.data.companion.CompanionProtocol.Errors
+import com.dallas.cabletv.data.companion.client.CompanionRequests
+import com.dallas.cabletv.data.companion.client.ReplyMatcher
+import com.dallas.cabletv.data.companion.client.TitleItem
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -19,6 +22,7 @@ private class FakeBackend : CompanionBackend {
     var pin: String? = null
     val keys = mutableListOf<Int>()
     val links = mutableListOf<String>()
+    val titles = mutableListOf<String>()
     var failWith: CompanionException? = null
     val favoriteChanges = mutableListOf<Pair<String, Boolean>>()
 
@@ -45,7 +49,10 @@ private class FakeBackend : CompanionBackend {
         GridView(JSONArray(), group, startMs, startMs, 0, JSONArray())
     override fun search(query: String) = SearchView(JSONArray(), JSONArray())
     override fun library(movies: Boolean, offset: Int, limit: Int) = LibraryView(JSONArray(), 0)
-    override fun openTitle(source: String, mediaType: String, id: String) = false
+    override fun openTitle(source: String, mediaType: String, id: String): Boolean {
+        titles += id
+        return id == "tt42"
+    }
     override fun lineup(): JSONObject = JSONObject().put("lineup_channels", 7).put("key_set", true)
     override fun putLineup(csv: String?, builtin: Boolean): List<String> = listOf("Lineup saved.")
     override fun putLineupKey(key: String?, model: String?): List<String> = listOf("OpenRouter key saved.")
@@ -87,6 +94,18 @@ class MessageRouterTest {
         assertEquals("pong", reply.getString("type"))
         assertEquals(1, reply.getInt("re"))
         assertEquals(2, send("ping").getInt("re"))
+    }
+
+    /** The request number goes in `id` when a message is sent, so the title needs a field of its own. */
+    @Test
+    fun aTitleKeepsItsIdWhenTheRequestIsNumbered() {
+        pairPhone()
+        val item = TitleItem(id = "tt42", source = "jellyfin", mediaType = "Movie", name = "A film", year = 2020, locked = false)
+        val message = CompanionRequests.openTitle(item)
+        ReplyMatcher().prepare(message)
+        val reply = router.handle(conn, message)
+        assertEquals("ok", reply.getString("type"))
+        assertEquals(listOf("tt42"), backend.titles)
     }
 
     @Test

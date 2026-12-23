@@ -94,7 +94,7 @@ object CompanionRequests {
             .put("type", Types.OPEN_TITLE)
             .put("source", item.source)
             .put("media_type", item.mediaType)
-            .put("id", item.id)
+            .put("title_id", item.id)
 
     private fun withPin(message: JSONObject, pin: String?): JSONObject {
         if (!pin.isNullOrEmpty()) message.put("pin", pin)
