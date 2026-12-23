@@ -806,7 +806,10 @@ private fun TouchTab(label: String, icon: ImageVector, selected: Boolean, modifi
     ) {
         Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(22.dp))
         Spacer(Modifier.height(3.dp))
-        Text(label, style = TvType.CaptionStrong, color = color, maxLines = 1)
+        // Six labels share the width of a phone, so past a little larger they stop growing with the text size.
+        val grow = LocalDensity.current.fontScale
+        val size = TvType.CaptionStrong.fontSize * (minOf(grow, 1.1f) / grow)
+        Text(label, style = TvType.CaptionStrong.copy(fontSize = size), color = color, maxLines = 1)
     }
 }
 
