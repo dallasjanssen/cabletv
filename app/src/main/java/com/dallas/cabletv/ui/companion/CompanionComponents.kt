@@ -158,6 +158,7 @@ fun LabeledField(
     keyboardType: KeyboardType = KeyboardType.Text,
     singleLine: Boolean = true,
     minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
     enabled: Boolean = true,
     placeholder: String? = null,
     imeAction: ImeAction = ImeAction.Default,
@@ -181,6 +182,7 @@ fun LabeledField(
         },
         singleLine = singleLine,
         minLines = minLines,
+        maxLines = maxLines,
         visualTransformation = if (secret && !shown) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(
             keyboardType = if (secret) KeyboardType.Password else keyboardType,

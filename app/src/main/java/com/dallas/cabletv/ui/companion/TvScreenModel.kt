@@ -43,7 +43,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
-/** Settings as the Settings tab sees them. */
+/** Settings as the More page sees them. */
 sealed interface SettingsLoad {
     data object Idle : SettingsLoad
     data object Loading : SettingsLoad
@@ -57,7 +57,7 @@ data class LineupLoad(val summary: LineupSummary? = null, val error: String? = n
 /** What one section's Save button last did. */
 data class SectionResult(val busy: Boolean = false, val messages: List<String> = emptyList(), val error: String? = null)
 
-/** The Debug tab's state: the last log the TV sent, and whether a request is running. */
+/** The Debug log page's state: the last log the TV sent, and whether a request is running. */
 data class DebugLogLoad(val busy: Boolean = false, val log: TvDebugLog? = null, val error: String? = null)
 
 /** A browse tab's state: what the TV last sent, and whether a request is running. */
@@ -381,7 +381,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
                 val sections = saved.data.optJSONObject("sections")?.keys()?.asSequence()?.toList().orEmpty()
                 val target = tvNow()
                 val messages = app.startSync(saved.data, target, sections, "Restore copy to ${target.name}")
-                // Logins and channel settings may have changed, so the Settings tab reloads them.
+                // Logins and channel settings may have changed, so the More page reloads them.
                 _settings.value = SettingsLoad.Idle
                 setSection("copy", SectionResult(messages = messages))
             } catch (e: CancellationException) {
@@ -481,7 +481,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     // Guide, search and library. Browsing only reads; nothing here changes what the TV shows.
     private val pageSize = 50
 
-    private val gridPage = 60
+    private val gridPageSize = 60
     private val _grid = MutableStateFlow(BrowseLoad<GridPage>())
     val grid: StateFlow<BrowseLoad<GridPage>> = _grid
     private val _searchResults = MutableStateFlow(BrowseLoad<SearchResults>())
@@ -540,7 +540,7 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     }
 
     private suspend fun gridPage(group: String, startMs: Long, offset: Int): GridPage =
-        GridPage.fromJson(session.request(CompanionRequests.getGrid(group, startMs, offset, gridPage)))
+        GridPage.fromJson(session.request(CompanionRequests.getGrid(group, startMs, offset, gridPageSize)))
 
     private var searched: String? = null
 

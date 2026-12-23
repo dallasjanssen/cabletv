@@ -29,7 +29,7 @@ data class RemoteHint(val text: String, val fix: RemoteFix? = null)
 fun remoteHint(reach: Reach, tvRemotePaired: Boolean, tvRemoteOn: Boolean, poweredOn: Boolean?): RemoteHint? = when {
     tvRemoteOn && poweredOn == false -> RemoteHint("The TV is off. Tap Power to turn it on.")
     reach == Reach.ONLINE -> null
-    tvRemoteOn && reach == Reach.OFFLINE -> RemoteHint("Cable TV is closed on the TV.", RemoteFix.OPEN_CABLE)
+    tvRemoteOn && reach == Reach.OFFLINE -> RemoteHint("Cable TV is closed.", RemoteFix.OPEN_CABLE)
     tvRemoteOn -> null
     reach == Reach.CONNECTING -> RemoteHint("Connecting to the TV.")
     tvRemotePaired -> RemoteHint("Can't reach the TV. Check that it is on.")
