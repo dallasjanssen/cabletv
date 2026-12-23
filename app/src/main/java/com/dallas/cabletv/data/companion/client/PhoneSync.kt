@@ -3,6 +3,9 @@ package com.dallas.cabletv.data.companion.client
 import com.dallas.cabletv.data.Settings
 import com.dallas.cabletv.data.companion.CompanionProtocol.Sections
 import com.dallas.cabletv.data.companion.server.SyncData
+import com.dallas.cabletv.data.companion.server.SyncSource
+import java.security.MessageDigest
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -10,6 +13,8 @@ import org.json.JSONObject
  * clashes with a paired TV's copy.
  */
 const val PHONE_SYNC_ID = "this-phone"
+
+private const val THIS_PHONE = "This phone"
 
 /** The section keys present in a sync file, in the order the file holds them. */
 fun syncSectionKeys(data: JSONObject): List<String> =
@@ -51,12 +56,74 @@ fun phoneLogins(s: Settings): JSONObject {
     return out
 }
 
+/** Every section of this phone's own setup, as it is now. Logins follow [phoneLogins]. */
+fun phoneSections(source: SyncSource): JSONObject =
+    SyncData.export(source, THIS_PHONE, Sections.ALL).getJSONObject("sections").put(Sections.LOGINS, phoneLogins(source.settings()))
+
 /**
- * The parts of [own], the phone's logins now, that are newer than the saved copy. [seen] is what the
- * phone's logins were when logins were last copied to it. Null means they never were, or that the
- * copy is from before this was kept, and then the phone's own logins are used.
+ * What to remember about [own] when [copied] sections are copied to the phone, so a later change on
+ * the phone can be told apart. Sections not copied keep what [old] remembered. The lineup can be
+ * large, so only a fingerprint of it is kept.
  */
-fun newerPhoneLogins(own: JSONObject, seen: JSONObject?): JSONObject {
+fun rememberedSections(old: JSONObject?, own: JSONObject, copied: List<String>): JSONObject {
+    val out = JSONObject()
+    old?.eachKey { out.put(it, old.get(it)) }
+    copied.filter { own.has(it) }.forEach { key ->
+        val section = own.getJSONObject(key)
+        out.put(key, if (key == Sections.LINEUP) JSONObject().put("fingerprint", lineupFingerprint(section)) else section)
+    }
+    return out
+}
+
+/**
+ * The parts of [own], the phone's setup now, that take the place of the saved copy's: those that
+ * changed since that section was last copied to the phone. [seen] is what [rememberedSections] kept.
+ * A section missing from it was never copied, and is compared with an empty setup. So something the
+ * phone never had is not sent as blank, but something cleared after a copy is.
+ */
+fun newerPhoneSections(own: JSONObject, seen: JSONObject?): JSONObject {
+    val out = JSONObject()
+    fun add(key: String, section: JSONObject) {
+        if (section.length() > 0) out.put(key, section)
+    }
+    val none = JSONObject()
+    fun now(key: String) = own.optJSONObject(key) ?: none
+    fun before(key: String) = seen?.optJSONObject(key)
+
+    add(Sections.LOGINS, newerLogins(now(Sections.LOGINS), before(Sections.LOGINS)))
+
+    val channels = changedFields(now(Sections.CHANNELS), before(Sections.CHANNELS), listOf("hidden_filters", "strip_prefixes"))
+    val hidden = changedProfiles(now(Sections.CHANNELS), before(Sections.CHANNELS), "hidden_filters")
+    if (hidden.length() > 0) channels.put("profiles", hidden)
+    add(Sections.CHANNELS, channels)
+
+    val favorites = changedProfiles(now(Sections.FAVORITES), before(Sections.FAVORITES), "favorites")
+    if (favorites.length() > 0) add(Sections.FAVORITES, JSONObject().put("profiles", favorites))
+
+    add(Sections.LOCK, changedFields(now(Sections.LOCK), before(Sections.LOCK), listOf("pin_record", "locked_filters")))
+
+    // The lineup goes as a whole. A TV refuses an empty one, so it is never sent.
+    val lineup = now(Sections.LINEUP)
+    val hasRows = (lineup.optJSONArray("lineup")?.length() ?: 0) > 0
+    if (hasRows && lineupFingerprint(lineup) != before(Sections.LINEUP)?.optString("fingerprint")) add(Sections.LINEUP, lineup)
+    return out
+}
+
+/** What copying from this phone sends: its saved copy with the [newer] parts on top. Null when it has neither. */
+fun phoneSyncFile(copy: JSONObject?, newer: JSONObject): JSONObject? {
+    if (newer.length() == 0) return copy
+    val saved = copy?.optJSONObject("sections")
+    val sections = JSONObject()
+    newer.eachKey { key ->
+        val section = newer.getJSONObject(key)
+        val base = saved?.optJSONObject(key)
+        sections.put(key, if (base == null || key == Sections.LINEUP) section else mergedSection(base, section))
+    }
+    val fresh = JSONObject().put("source_tv", copy?.optString("source_tv") ?: THIS_PHONE).put("sections", sections)
+    return mergedPhoneCopy(copy, fresh)
+}
+
+private fun newerLogins(own: JSONObject, seen: JSONObject?): JSONObject {
     val out = JSONObject()
     for (keys in listOf(LIVE_LOGIN_KEYS, JELLYFIN_LOGIN_KEYS)) {
         if (!own.has(keys.first())) continue
@@ -67,17 +134,55 @@ fun newerPhoneLogins(own: JSONObject, seen: JSONObject?): JSONObject {
     return out
 }
 
-/** What copying from this phone sends: its saved copy with [newer] logins on top. Null when it has neither. */
-fun phoneSyncFile(copy: JSONObject?, newer: JSONObject): JSONObject? {
-    if (newer.length() == 0) return copy
-    val logins = JSONObject()
-    copy?.optJSONObject("sections")?.optJSONObject(Sections.LOGINS)?.let { l -> l.keys().asSequence().forEach { logins.put(it, l.get(it)) } }
-    newer.keys().asSequence().forEach { logins.put(it, newer.get(it)) }
-    val fresh = JSONObject()
-        .put("source_tv", copy?.optString("source_tv") ?: "This phone")
-        .put("sections", JSONObject().put(Sections.LOGINS, logins))
-    return mergedPhoneCopy(copy, fresh)
+/** A value as text to compare. Missing, null, false, blank and an empty list all count as empty. */
+private fun comparable(section: JSONObject?, key: String): String = when (val v = section?.opt(key)) {
+    null, JSONObject.NULL, false -> ""
+    is JSONArray -> (0 until v.length()).map { v.optString(it) }.sorted().joinToString("\n")
+    else -> v.toString().trim()
 }
+
+private fun changedFields(own: JSONObject, seen: JSONObject?, keys: List<String>): JSONObject {
+    val out = JSONObject()
+    keys.forEach { if (comparable(own, it) != comparable(seen, it)) out.put(it, own.get(it)) }
+    return out
+}
+
+/** The profiles in [own] whose [key] changed since [seen]. */
+private fun changedProfiles(own: JSONObject, seen: JSONObject?, key: String): JSONArray {
+    val out = JSONArray()
+    val before = profilesOf(seen)
+    profilesOf(own).forEach { p ->
+        val old = before.firstOrNull { sameName(it, p) }
+        if (comparable(p, key) != comparable(old, key)) out.put(p)
+    }
+    return out
+}
+
+/** [base] with the fields of [top] on top. Profiles are matched by name, and the ones only in [base] stay. */
+private fun mergedSection(base: JSONObject, top: JSONObject): JSONObject {
+    val out = JSONObject()
+    base.eachKey { out.put(it, base.get(it)) }
+    top.eachKey { out.put(it, top.get(it)) }
+    if (base.has("profiles") && top.has("profiles")) {
+        val changed = profilesOf(top)
+        val kept = profilesOf(base).filter { p -> changed.none { sameName(it, p) } }
+        out.put("profiles", JSONArray().also { a -> (changed + kept).forEach { a.put(it) } })
+    }
+    return out
+}
+
+private fun profilesOf(section: JSONObject?): List<JSONObject> {
+    val list = section?.optJSONArray("profiles") ?: return emptyList()
+    return (0 until list.length()).mapNotNull { list.optJSONObject(it) }
+}
+
+private fun sameName(a: JSONObject, b: JSONObject): Boolean =
+    a.optString("name").trim().equals(b.optString("name").trim(), ignoreCase = true)
+
+private fun lineupFingerprint(section: JSONObject): String =
+    MessageDigest.getInstance("SHA-256").digest(section.toString().toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+
+private inline fun JSONObject.eachKey(block: (String) -> Unit) = keys().asSequence().toList().forEach(block)
 
 private fun syncFile(from: JSONObject, sections: JSONObject): JSONObject =
     JSONObject()

@@ -1,6 +1,10 @@
 package com.dallas.cabletv.data.companion.client
 
+import com.dallas.cabletv.data.LineupChannel
+import com.dallas.cabletv.data.LineupDoc
+import com.dallas.cabletv.data.Profile
 import com.dallas.cabletv.data.Settings
+import com.dallas.cabletv.data.companion.server.SyncSource
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -63,8 +67,13 @@ class PhoneSyncTest {
         "favorites" to JSONObject()
     )
 
+    private fun newer(settings: Settings, seen: JSONObject?): JSONObject = newerPhoneSections(
+        JSONObject().put("logins", phoneLogins(settings)),
+        seen?.let { JSONObject().put("logins", it) }
+    )
+
     private fun loginsSent(settings: Settings, seen: JSONObject?, copy: JSONObject? = oldCopy): JSONObject =
-        phoneSyncFile(copy, newerPhoneLogins(phoneLogins(settings), seen))!!.getJSONObject("sections").getJSONObject("logins")
+        phoneSyncFile(copy, newer(settings, seen))!!.getJSONObject("sections").getJSONObject("logins")
 
     @Test
     fun aNewProviderOnThePhoneReplacesTheOneInTheCopy() {
@@ -75,7 +84,7 @@ class PhoneSyncTest {
             assertEquals("the old portal is cleared", "", sent.getString("stalker_url"))
             assertEquals("Jellyfin is kept from the copy", "http://jf", sent.getString("jellyfin_server"))
         }
-        val file = phoneSyncFile(oldCopy, newerPhoneLogins(phoneLogins(newProvider), null))!!
+        val file = phoneSyncFile(oldCopy, newer(newProvider, null))!!
         assertEquals(setOf("logins", "favorites"), syncSectionKeys(file).toSet())
     }
 
@@ -97,6 +106,83 @@ class PhoneSyncTest {
     @Test
     fun aPhoneWithNoLoginsNeverSendsBlankOnes() {
         assertEquals("http://old", loginsSent(Settings(), null).getString("xtream_server"))
-        assertNull(phoneSyncFile(null, newerPhoneLogins(phoneLogins(Settings()), null)))
+        assertNull(phoneSyncFile(null, newer(Settings(), null)))
+    }
+
+    private class Phone(
+        var favs: Map<String, Set<String>> = emptyMap(),
+        var settings: Settings = Settings(),
+        var doc: LineupDoc = LineupDoc(),
+        var pin: String = ""
+    ) : SyncSource {
+        override fun settings() = settings
+        override fun profiles() = listOf(Profile("default", "Main"), Profile("k", "Kids"))
+        override fun hiddenFilters(profileId: String): String? = null
+        override fun favorites(profileId: String) = favs[profileId].orEmpty()
+        override fun pinRecord() = pin
+        override fun lineup() = doc
+    }
+
+    private fun favorites(file: JSONObject): Map<String, Set<String>> {
+        val list = file.getJSONObject("sections").getJSONObject("favorites").getJSONArray("profiles")
+        return (0 until list.length()).associate { i ->
+            val p = list.getJSONObject(i)
+            val ids = p.getJSONArray("favorites")
+            p.getString("name") to (0 until ids.length()).map { ids.getString(it) }.toSet()
+        }
+    }
+
+    private val tvFavorites = file(
+        "favorites" to JSONObject(
+            """{"profiles": [{"name": "main", "favorites": ["old"]}, {"name": "Kids", "favorites": ["k1"]}, {"name": "Guest", "favorites": ["g1"]}]}"""
+        )
+    )
+
+    @Test
+    fun favoritesPickedOnThePhoneReplaceTheCopysForThatProfileOnly() {
+        val phone = Phone(favs = mapOf("default" to setOf("5", "6")))
+        val sent = phoneSyncFile(tvFavorites, newerPhoneSections(phoneSections(phone), null))!!
+        assertEquals(mapOf("Main" to setOf("5", "6"), "Kids" to setOf("k1"), "Guest" to setOf("g1")), favorites(sent))
+    }
+
+    @Test
+    fun favoritesPickedOnThePhoneAreSentWithoutACopy() {
+        val phone = Phone(favs = mapOf("default" to setOf("5")))
+        val sent = phoneSyncFile(null, newerPhoneSections(phoneSections(phone), null))!!
+        assertEquals("only what the phone has is sent", listOf("favorites"), syncSectionKeys(sent))
+        assertEquals(mapOf("Main" to setOf("5")), favorites(sent))
+    }
+
+    @Test
+    fun aLaterCopyWinsUntilThePhoneChangesAgain() {
+        val phone = Phone(favs = mapOf("default" to setOf("5")))
+        val seen = rememberedSections(null, phoneSections(phone), listOf("favorites"))
+        assertEquals(0, newerPhoneSections(phoneSections(phone), seen).length())
+        phone.favs = mapOf("default" to setOf("5", "7"))
+        assertEquals(setOf("5", "7"), favorites(phoneSyncFile(tvFavorites, newerPhoneSections(phoneSections(phone), seen))!!)["Main"])
+        phone.favs = emptyMap()
+        val cleared = phoneSyncFile(tvFavorites, newerPhoneSections(phoneSections(phone), seen))!!
+        assertEquals("cleared after the copy, so cleared on the TV", emptySet<String>(), favorites(cleared)["Main"])
+    }
+
+    @Test
+    fun anUnusedPhoneSendsNothingOfItsOwn() {
+        assertEquals(0, newerPhoneSections(phoneSections(Phone()), null).length())
+    }
+
+    @Test
+    fun hiddenChannelsLockAndLineupFollowTheSameRule() {
+        val phone = Phone(
+            settings = Settings(hiddenFilters = "UK", lockedFilters = "ADULT"),
+            doc = LineupDoc(lineup = listOf(LineupChannel(206, null, "ESPN", "Sports", ""))),
+            pin = "aa:bb"
+        )
+        val own = phoneSections(phone)
+        val newer = newerPhoneSections(own, null)
+        assertEquals(setOf("channels", "lock", "lineup"), newer.keys().asSequence().toSet())
+        assertEquals("UK", newer.getJSONObject("channels").getString("hidden_filters"))
+        assertFalse(newer.getJSONObject("channels").has("strip_prefixes"))
+        val seen = JSONObject(rememberedSections(null, own, listOf("channels", "lock", "lineup")).toString())
+        assertEquals(0, newerPhoneSections(phoneSections(phone), seen).length())
     }
 }

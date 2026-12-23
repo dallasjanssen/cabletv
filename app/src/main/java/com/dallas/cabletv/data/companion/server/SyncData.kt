@@ -10,38 +10,43 @@ import com.dallas.cabletv.data.companion.CompanionProtocol.Sections
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Everything sync needs from the TV. The real one reads and writes the saved stores and keeps the
- * app's state in step. Tests use a fake.
- */
-interface SyncTarget {
+/** What an export reads. A phone has only this half, because nothing is imported into it. */
+interface SyncSource {
     fun settings(): Settings
 
-    /** Saves [settings] the way Settings does, so the channels reload when a login changed. */
-    fun saveSettings(settings: Settings)
-
     fun profiles(): List<Profile>
-
-    /** Adds a profile and returns it, or null when it cannot be added. */
-    fun addProfile(name: String): Profile?
 
     /** The profile's own hidden filters, or null when it uses the household ones. */
     fun hiddenFilters(profileId: String): String?
 
-    /** Sets the profile's own hidden filters. Null clears them, so the household ones apply. */
-    fun setHiddenFilters(profileId: String, value: String?)
-
     fun favorites(profileId: String): Set<String>
-    fun setFavorites(profileId: String, ids: Set<String>)
 
     /** The stored PIN as salt and hash text, or empty when there is no PIN. */
     fun pinRecord(): String
 
-    /** Sets the stored PIN from salt and hash text. Empty removes the PIN. */
-    fun setPinRecord(record: String)
-
     /** The saved channel lineup, including its OpenRouter key. Empty when none is saved. */
     fun lineup(): LineupDoc
+}
+
+/**
+ * Everything sync needs from the TV. The real one reads and writes the saved stores and keeps the
+ * app's state in step. Tests use a fake.
+ */
+interface SyncTarget : SyncSource {
+
+    /** Saves [settings] the way Settings does, so the channels reload when a login changed. */
+    fun saveSettings(settings: Settings)
+
+    /** Adds a profile and returns it, or null when it cannot be added. */
+    fun addProfile(name: String): Profile?
+
+    /** Sets the profile's own hidden filters. Null clears them, so the household ones apply. */
+    fun setHiddenFilters(profileId: String, value: String?)
+
+    fun setFavorites(profileId: String, ids: Set<String>)
+
+    /** Sets the stored PIN from salt and hash text. Empty removes the PIN. */
+    fun setPinRecord(record: String)
 
     /** Replaces the saved channel lineup, and the channels reload. */
     fun setLineup(doc: LineupDoc)
@@ -56,38 +61,7 @@ interface SyncTarget {
 class SyncData(private val target: SyncTarget, private val tvName: String) {
 
     /** The sync file with only the [sections] asked for. */
-    fun export(sections: List<String>): JSONObject {
-        val out = JSONObject()
-        val s = target.settings()
-        val profiles = target.profiles()
-        if (Sections.LOGINS in sections) {
-            out.put(Sections.LOGINS, loginsJson(s))
-        }
-        if (Sections.CHANNELS in sections) {
-            val list = JSONArray()
-            profiles.forEach { p ->
-                list.put(JSONObject().put("name", p.name).put("hidden_filters", target.hiddenFilters(p.id) ?: JSONObject.NULL))
-            }
-            out.put(
-                Sections.CHANNELS,
-                JSONObject().put("hidden_filters", s.hiddenFilters).put("strip_prefixes", s.stripPrefixes).put("profiles", list)
-            )
-        }
-        if (Sections.FAVORITES in sections) {
-            val list = JSONArray()
-            profiles.forEach { p ->
-                list.put(JSONObject().put("name", p.name).put("favorites", JSONArray(target.favorites(p.id).sorted())))
-            }
-            out.put(Sections.FAVORITES, JSONObject().put("profiles", list))
-        }
-        if (Sections.LOCK in sections) {
-            out.put(Sections.LOCK, JSONObject().put("pin_record", target.pinRecord()).put("locked_filters", s.lockedFilters))
-        }
-        if (Sections.LINEUP in sections) {
-            out.put(Sections.LINEUP, lineupToJson(target.lineup()))
-        }
-        return JSONObject().put("format", FORMAT).put("source_tv", tvName).put("sections", out)
-    }
+    fun export(sections: List<String>): JSONObject = export(target, tvName, sections)
 
     /**
      * Applies each section present in [data] and returns the messages to show. A PIN that is not
@@ -170,6 +144,40 @@ class SyncData(private val target: SyncTarget, private val tvName: String) {
         /** The profile called [name], ignoring case and spaces around it. */
         fun matchProfile(profiles: List<Profile>, name: String): Profile? =
             profiles.firstOrNull { it.name.trim().equals(name.trim(), ignoreCase = true) }
+
+        /** The sync file of [source] with only the [sections] asked for. [name] is the device it comes from. */
+        fun export(source: SyncSource, name: String, sections: List<String>): JSONObject {
+            val out = JSONObject()
+            val s = source.settings()
+            val profiles = source.profiles()
+            if (Sections.LOGINS in sections) {
+                out.put(Sections.LOGINS, loginsJson(s))
+            }
+            if (Sections.CHANNELS in sections) {
+                val list = JSONArray()
+                profiles.forEach { p ->
+                    list.put(JSONObject().put("name", p.name).put("hidden_filters", source.hiddenFilters(p.id) ?: JSONObject.NULL))
+                }
+                out.put(
+                    Sections.CHANNELS,
+                    JSONObject().put("hidden_filters", s.hiddenFilters).put("strip_prefixes", s.stripPrefixes).put("profiles", list)
+                )
+            }
+            if (Sections.FAVORITES in sections) {
+                val list = JSONArray()
+                profiles.forEach { p ->
+                    list.put(JSONObject().put("name", p.name).put("favorites", JSONArray(source.favorites(p.id).sorted())))
+                }
+                out.put(Sections.FAVORITES, JSONObject().put("profiles", list))
+            }
+            if (Sections.LOCK in sections) {
+                out.put(Sections.LOCK, JSONObject().put("pin_record", source.pinRecord()).put("locked_filters", s.lockedFilters))
+            }
+            if (Sections.LINEUP in sections) {
+                out.put(Sections.LINEUP, lineupToJson(source.lineup()))
+            }
+            return JSONObject().put("format", FORMAT).put("source_tv", name).put("sections", out)
+        }
 
         /** The logins section for [s]. */
         fun loginsJson(s: Settings): JSONObject = JSONObject()

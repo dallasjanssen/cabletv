@@ -77,8 +77,8 @@ fun SyncScreen(model: CompanionModel, onBack: () -> Unit) {
     val phone = remember(outcome) { model.phoneSource() }
     val savedAt = phone.copySavedAtMs?.let { SimpleDateFormat("d MMM yyyy, h:mm a", Locale.getDefault()).format(Date(it)) }
     val fromPhoneNote = when {
-        phone.ownLogins && savedAt != null -> "Sends the logins this phone watches with. The rest is from the copy saved $savedAt."
-        phone.ownLogins -> "Sends the logins this phone watches with. To send more, copy from a TV to this phone first."
+        phone.ownParts.isNotEmpty() && savedAt != null -> "Sends what was changed on this phone: ${phone.ownParts.joinToString(", ")}. The rest is from the copy saved $savedAt."
+        phone.ownParts.isNotEmpty() -> "Sends what is set up on this phone: ${phone.ownParts.joinToString(", ")}."
         savedAt != null -> "Copy saved $savedAt"
         else -> "Nothing to copy yet. Copy from a TV to this phone first."
     }

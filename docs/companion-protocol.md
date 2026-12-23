@@ -205,9 +205,10 @@ No new message is needed for this, and the TV keeps nothing extra.
 The phone also has one copy of its own, kept under the id `this-phone`, separate from the per-TV
 copies. Copying to the phone asks the TV for the chosen sections with `export_sync` and merges them
 into that copy: a section that was chosen is replaced, and a section that was not keeps its older
-value. The logins the phone itself watches with take the place of the copy's when they were changed
-after logins were last copied to the phone, or when there is no copy. Live TV and Jellyfin are
-decided separately, and one the phone does not have is never sent as blank. Copying from the phone
+value. The phone's own setup, the one Watch on this phone uses, takes the place of the copy's wherever
+it was changed after that section was last copied to the phone, or when there is no copy. Live TV
+and Jellyfin logins are decided separately, and favorites and hidden filters per profile. Something
+the phone never had is not sent as blank. Copying from the phone
 sends only the sections it holds, with `import_sync`, after the same review as any other sync. A copy kept on the phone is always encrypted.
 
 Every sync, including a restore, reads what the target TV has for the same sections first, with
@@ -354,8 +355,8 @@ before anything is sent (`BAD_CODE`).
 - **Sync**: pick where to copy from and where to copy to. Each list offers every paired TV and
   **This phone**. The phone can be either end, but not both. Tick Logins, Channel customizations,
   Favorites, Parental lock and Channel lineup, then Copy. Show what the target answered. This phone
-  shows when its copy was saved and whether its own logins will be sent. It cannot be copied from
-  until it has a login or a copy.
+  shows when its copy was saved and which parts of its own setup will be sent. It cannot be
+  copied from until it has something set up or a copy.
 
 ## Rules for all parts
 
