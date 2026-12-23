@@ -53,6 +53,7 @@ object CompanionProtocol {
         const val OPEN = "open"
         const val GET_FAVORITES = "get_favorites"
         const val FAVORITES = "favorites"
+        const val SET_FAVORITE = "set_favorite"
         const val GET_SETTINGS = "get_settings"
         const val SETTINGS = "settings"
         const val PUT_SETTINGS = "put_settings"
@@ -78,6 +79,15 @@ object CompanionProtocol {
 
         /** Types a phone may send before it has paired. */
         val BEFORE_PAIRING = setOf(HELLO, PAIR_START, PAIR_FINISH, PING)
+    }
+
+    /**
+     * What this TV app can do beyond the first version of the protocol. `welcome` lists them, so a
+     * phone knows before it asks. A TV that sends no list has none of them.
+     */
+    object Features {
+        const val SET_FAVORITE = "set_favorite"
+        val ALL = listOf(SET_FAVORITE)
     }
 
     /** Error codes in an error message's "code" field. */

@@ -20,6 +20,7 @@ private class FakeBackend : CompanionBackend {
     val keys = mutableListOf<Int>()
     val links = mutableListOf<String>()
     var failWith: CompanionException? = null
+    val favoriteChanges = mutableListOf<Pair<String, Boolean>>()
 
     override fun isPaired(fingerprint: String) = paired.any { it.fingerprint == fingerprint }
     override fun addPaired(phone: PairedPhone) { paired += phone }
@@ -29,6 +30,11 @@ private class FakeBackend : CompanionBackend {
     override fun pressKey(code: Int) { failWith?.let { throw it }; keys += code }
     override fun openLink(link: String) { links += link }
     override fun favorites(): JSONArray = JSONArray().put(JSONObject().put("id", "1").put("name", "ESPN").put("number", 206))
+    override fun setFavorite(channelId: String, on: Boolean): JSONArray {
+        failWith?.let { throw it }
+        favoriteChanges += channelId to on
+        return favorites()
+    }
     override fun settings(): JSONObject = JSONObject().put("pin_set", pin != null)
     override fun putSettings(settings: JSONObject) = PutResult(listOf("Saved."), settings)
     override fun exportSync(sections: List<String>): JSONObject = JSONObject().put("format", 1).put("sections", JSONObject())
@@ -92,7 +98,7 @@ class MessageRouterTest {
 
     @Test
     fun beforePairingOnlyTheFourOpeningMessagesWork() {
-        for (type in listOf("get_state", "key", "open", "get_favorites", "get_settings", "put_settings", "export_sync", "import_sync", "get_lineup", "put_lineup", "put_lineup_key", "build_lineup", "nonsense")) {
+        for (type in listOf("get_state", "key", "open", "get_favorites", "set_favorite", "get_settings", "put_settings", "export_sync", "import_sync", "get_lineup", "put_lineup", "put_lineup_key", "build_lineup", "nonsense")) {
             val reply = send(type)
             assertError(Errors.NOT_PAIRED, reply)
         }
@@ -317,6 +323,45 @@ class MessageRouterTest {
         assertEquals("saved", reply.getString("type"))
         assertEquals("Lineup saved.", reply.getJSONArray("messages").getString(0))
         assertEquals(7, reply.getJSONObject("lineup").getInt("lineup_channels"))
+    }
+
+    @Test
+    fun welcomeSaysThatFavoritesCanBeSet() {
+        pairPhone()
+        val features = send("hello").getJSONArray("features")
+        assertEquals(listOf("set_favorite"), (0 until features.length()).map { features.getString(it) })
+    }
+
+    @Test
+    fun setFavoriteAnswersTheListAndNeedsNoPin() {
+        pairPhone()
+        backend.pin = "1234"
+        val reply = send("set_favorite", "channel_id" to "7", "favorite" to true)
+        assertEquals("favorites", reply.getString("type"))
+        assertEquals("1", reply.getJSONArray("favorites").getJSONObject(0).getString("id"))
+        send("set_favorite", "channel_id" to "7", "favorite" to false)
+        assertEquals(listOf("7" to true, "7" to false), backend.favoriteChanges)
+    }
+
+    @Test
+    fun setFavoriteNeedsAChannelAndAYesOrNo() {
+        pairPhone()
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "favorite" to true))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to " ", "favorite" to true))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to "7"))
+        assertError(Errors.BAD_REQUEST, send("set_favorite", "channel_id" to "7", "favorite" to "maybe"))
+        assertTrue(backend.favoriteChanges.isEmpty())
+        backend.failWith = CompanionException(Errors.INVALID, "That channel is not in the TV's channel list.")
+        assertError(Errors.INVALID, send("set_favorite", "channel_id" to "gone", "favorite" to true))
+    }
+
+    @Test
+    fun theChannelSurvivesTheNumberingOfRequests() {
+        pairPhone()
+        val msg = com.dallas.cabletv.data.companion.client.CompanionRequests.setFavorite("abc", true)
+        com.dallas.cabletv.data.companion.client.ReplyMatcher().prepare(msg)
+        assertEquals("favorites", router.handle(conn, msg).getString("type"))
+        assertEquals(listOf("abc" to true), backend.favoriteChanges)
     }
 
     @Test

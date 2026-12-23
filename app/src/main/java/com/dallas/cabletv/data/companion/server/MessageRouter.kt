@@ -46,6 +46,7 @@ class MessageRouter(
                 Types.KEY -> key(re, msg)
                 Types.OPEN -> open(re, msg)
                 Types.GET_FAVORITES -> CompanionProtocol.reply(re, Types.FAVORITES).put("favorites", backend.favorites())
+                Types.SET_FAVORITE -> setFavorite(re, msg)
                 Types.GET_SETTINGS -> guarded(re, msg) {
                     CompanionProtocol.reply(re, Types.SETTINGS).put("settings", backend.settings())
                 }
@@ -81,6 +82,7 @@ class MessageRouter(
             .put("tv_id", backend.tvId)
             .put("app_build", backend.appBuild)
             .put("protocol", CompanionProtocol.PROTOCOL_VERSION)
+            .put("features", JSONArray(CompanionProtocol.Features.ALL))
         if (paired) reply.put("pin_set", backend.pinSet())
         return reply
     }
@@ -121,6 +123,15 @@ class MessageRouter(
         if (parseChannelLink(link) == null) return fail(re, Errors.BAD_REQUEST, "That is not a Cable TV link.")
         backend.openLink(link)
         return CompanionProtocol.reply(re, Types.OK)
+    }
+
+    /** The channel is in `channel_id`, because `id` is the number of the request. */
+    private fun setFavorite(re: Int?, msg: JSONObject): JSONObject {
+        val channelId = msg.optString("channel_id")
+        if (channelId.isBlank()) return fail(re, Errors.BAD_REQUEST, "Choose a channel.")
+        val on = msg.opt("favorite") as? Boolean
+            ?: return fail(re, Errors.BAD_REQUEST, "Say whether the channel is a favorite.")
+        return CompanionProtocol.reply(re, Types.FAVORITES).put("favorites", backend.setFavorite(channelId, on))
     }
 
     private fun putSettings(re: Int?, msg: JSONObject): JSONObject {

@@ -6,6 +6,7 @@ import com.dallas.cabletv.data.companion.client.AtvPairingFlow
 import com.dallas.cabletv.data.companion.client.CompanionException
 import com.dallas.cabletv.data.companion.client.CompanionRequests
 import com.dallas.cabletv.data.companion.client.Favorite
+import com.dallas.cabletv.data.companion.client.FavoritesEditor
 import com.dallas.cabletv.data.companion.client.KeyRoute
 import com.dallas.cabletv.data.companion.client.PairedTv
 import com.dallas.cabletv.data.companion.client.PinCancelledException
@@ -35,7 +36,10 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
@@ -81,9 +85,6 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
     val status: StateFlow<SessionStatus> = session.status
     val state = session.state
     val atvState = atv.state
-
-    private val _favorites = MutableStateFlow<List<Favorite>?>(null)
-    val favorites: StateFlow<List<Favorite>?> = _favorites
 
     private val _message = MutableStateFlow<String?>(null)
 
@@ -168,15 +169,35 @@ class TvScreenModel(private val tvId: String, private val app: CompanionModel) {
         }
     }
 
-    private fun loadFavorites() {
-        scope.launch {
-            try {
-                _favorites.value = Favorite.listFrom(session.request(CompanionRequests.getFavorites()))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // The list stays as it was. Pressing a favorite shows the problem if it matters.
-            }
+    // Favorites
+
+    private val favoritesEditor = FavoritesEditor(scope, { session.request(it) }) { problem ->
+        _message.value = problem?.let { app.errorText(it) }
+    }
+
+    /** The favorites of every profile on the TV, or null until they load. */
+    val favorites: StateFlow<List<Favorite>?> = favoritesEditor.favorites
+
+    /** The channels that are favorites of the profile active on the TV. This is what a star shows, in any list. */
+    val favoriteIds: StateFlow<Set<String>> = favoritesEditor.ids
+
+    /** True while the TV is connected and its app can change favorites for a phone. */
+    val canEditFavorites: StateFlow<Boolean> =
+        status.map { (it as? SessionStatus.Online)?.welcome?.canSetFavorites == true }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Reads the favorites again, for when they may have changed on the TV. */
+    fun loadFavorites() = favoritesEditor.reload()
+
+    /**
+     * Makes a channel a favorite of the profile active on the TV, or stops it being one. It shows at
+     * once, and goes back with a [message] when it did not work.
+     */
+    fun setFavorite(channelId: String, name: String, on: Boolean, number: Int = 0) {
+        val online = status.value as? SessionStatus.Online
+        when {
+            online == null -> _message.value = "The TV is not connected."
+            !online.welcome.canSetFavorites -> _message.value = FavoritesEditor.OLD_TV_TEXT
+            else -> favoritesEditor.set(channelId, name, on, number)
         }
     }
 
