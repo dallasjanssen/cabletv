@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -189,12 +190,23 @@ internal fun SettingsNote(text: String) {
 internal fun CycleRow(label: String, value: String, sub: String? = null, onCycle: () -> Unit) {
     Focusable(
         onClick = onCycle,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = tapHeight(44.dp)),
         shape = RoundedCornerShape(10.dp),
         color = Tv.Surface,
         contentAlignment = Alignment.CenterStart
     ) {
         Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (LocalTouch.current) {
+                // The value goes under the label, so a long one does not squeeze it on a narrow phone.
+                Column(Modifier.weight(1f)) {
+                    Text(label, style = TvType.BodyStrong)
+                    Text(value, style = TvType.BodyStrong, color = Tv.Accent)
+                    if (!sub.isNullOrBlank()) Text(sub, style = TvType.Small, color = Tv.Ink3)
+                }
+                Spacer(Modifier.width(12.dp))
+                Text("Change", style = TvType.Caption, color = Tv.Ink3)
+                return@Row
+            }
             Column(Modifier.weight(1f)) {
                 Text(label, style = TvType.BodyStrong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (!sub.isNullOrBlank()) Text(sub, style = TvType.Small, color = ink3, maxLines = 2)
@@ -228,7 +240,9 @@ internal fun IntSetting(
 ) {
     var text by remember { mutableStateOf(value.toString()) }
     var saved by remember { mutableStateOf(value) }
-    SettingsField(label, text, placeholder = placeholder, onEditingFinished = {
+    // A phone's number pad may have no minus sign, so a setting that can go below zero gets the full keyboard.
+    val keyboard = if (range.first < 0) KeyboardType.Text else KeyboardType.Number
+    SettingsField(label, text, placeholder = placeholder, keyboard = keyboard, onEditingFinished = {
         val parsed = text.trim().toIntOrNull()
         if (parsed == null) {
             text = saved.toString()
@@ -282,9 +296,12 @@ internal fun ToggleNote(label: String, note: String, checked: Boolean, onToggle:
 internal fun PicturePane() {
     val editor = rememberPlayerOptionsEditor()
     val options = editor.options
+    val touch = LocalTouch.current
+    val tv = if (touch) "phone" else "TV"
     PaneTitle(
         "Picture & sound",
-        "How this TV plays the picture and sound, how far a skip moves, and what the remote buttons do."
+        if (touch) "How this phone plays the picture and sound, and how far a skip moves."
+        else "How this TV plays the picture and sound, how far a skip moves, and what the remote buttons do."
     )
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SectionLabel("Buffer")
@@ -300,26 +317,29 @@ internal fun PicturePane() {
         ) {
             editor.update { it.copy(blackFrameOnZap = !it.blackFrameOnZap) }
         }
-        ToggleNote(
-            "Second Back press to exit",
-            "Back asks you to press it again before leaving the app, so one stray press does not close it.",
-            options.doubleBackToExit
-        ) {
-            editor.update { it.copy(doubleBackToExit = !it.doubleBackToExit) }
+        // On a phone, Back from Home goes to My TVs, so there is nothing to guard.
+        if (!touch) {
+            ToggleNote(
+                "Second Back press to exit",
+                "Back asks you to press it again before leaving the app, so one stray press does not close it.",
+                options.doubleBackToExit
+            ) {
+                editor.update { it.copy(doubleBackToExit = !it.doubleBackToExit) }
+            }
         }
         ToggleNote(
             "Picture-in-picture when leaving",
-            "Keeps a small picture running in the corner when you press Home during live TV.",
+            "Keeps a small picture running in the corner when you ${if (touch) "go to the home screen" else "press Home"} during live TV.",
             options.pipOnHome
         ) {
             editor.update { it.copy(pipOnHome = !it.pipOnHome) }
         }
 
         SectionLabel("Advanced", Modifier.padding(top = 16.dp))
-        SettingsNote("For a TV that stutters, shows the wrong frame rate, or has no sound on some channels. Most TVs work with these left as they are.")
+        SettingsNote("For a $tv that stutters, shows the wrong frame rate, or has no sound on some channels. Most ${tv}s work with these left as they are.")
         ToggleNote(
             "Software video decoder",
-            "Uses the software video decoder instead of the TV chip. Slower, but can fix a broken picture.",
+            "Uses the software video decoder instead of the $tv chip. Slower, but can fix a broken picture.",
             options.softwareVideoDecoder
         ) {
             editor.update { it.copy(softwareVideoDecoder = !it.softwareVideoDecoder) }
@@ -340,7 +360,7 @@ internal fun PicturePane() {
         }
         ToggleNote(
             "Tunneled playback",
-            "Lets the TV chip handle the picture directly. Can help smoothness on some TVs.",
+            "Lets the $tv chip handle the picture directly. Can help smoothness on some ${tv}s.",
             options.tunneledPlayback
         ) {
             editor.update { it.copy(tunneledPlayback = !it.tunneledPlayback) }
@@ -421,6 +441,7 @@ internal fun PicturePane() {
             editor.update { it.copy(multiviewSlots = slots.toInt()) }
         }
 
+        if (touch) return@Column
         SectionLabel("Remote buttons", Modifier.padding(top = 16.dp))
         SettingsNote("Each button shows what that key does now. Press it for the next action. Default puts the key back, and only keys you change are saved.")
         remoteKeys.forEach { button ->
@@ -452,7 +473,8 @@ internal fun ChannelEditor(
     var groupName by remember(channel.id) { mutableStateOf("") }
     val guide = options.epgIdFor(channel.id, null).orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        PillButton("Back to the list", onBack)
+        // Upright on a phone the header above has a back arrow instead.
+        if (!LocalPaneTitled.current) PillButton("Back to the list", onBack)
         Text(
             "${channel.number}   ${channel.name}",
             style = TvType.BodyStrong,
@@ -466,7 +488,7 @@ internal fun ChannelEditor(
         SwitchRow("Block this channel", "Asks for the PIN. Set a PIN on the Lock page", channel.id in options.blockedIds) {
             editor.update { it.copy(blockedChannelIds = toggleCsvId(it.blockedChannelIds, channel.id)) }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ButtonRow {
             PillButton(
                 "Move earlier",
                 { editor.update { it.copy(channelOrder = moveInOrder(channels, it.channelOrder, channel.id, -1)) } },
@@ -494,7 +516,7 @@ internal fun ChannelEditor(
                 }
             }
         }
-        SettingsField("New group", groupName, placeholder = "Kids") { groupName = it }
+        SettingsField("New group", groupName, placeholder = "Kids", keyboard = KeyboardType.Text) { groupName = it }
         val groupOk = groupName.isNotBlank() && !groupName.contains('=') && !groupName.contains('\n')
         PillButton("Add to this group", {
             val name = groupName.trim()

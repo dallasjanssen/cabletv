@@ -1,5 +1,6 @@
 package com.dallas.cabletv.ui
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -52,6 +53,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -769,7 +771,8 @@ private fun TouchTabs(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val sideways = maxWidth > maxHeight
+        // Read from the phone, not from the space left, which is wider than tall while the keyboard is open.
+        val sideways = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
         if (sideways) {
             Row(Modifier.fillMaxSize()) {
                 Column(Modifier.width(76.dp).fillMaxHeight().background(Tv.Surface).verticalScroll(rememberScrollState())) {
