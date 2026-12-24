@@ -3,17 +3,21 @@ package com.dallas.cabletv.ui
 import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.mediarouter.media.MediaRouteSelector
 import androidx.mediarouter.media.MediaRouter
 import com.dallas.cabletv.data.DebugLog
 import com.dallas.cabletv.data.castContentType
+import com.dallas.cabletv.data.castTitleType
 import com.google.android.gms.cast.CastMediaControlIntent
 import com.google.android.gms.cast.MediaInfo
 import com.google.android.gms.cast.MediaLoadRequestData
 import com.google.android.gms.cast.MediaMetadata
+import com.google.android.gms.cast.MediaSeekOptions
 import com.google.android.gms.cast.MediaStatus
+import com.google.android.gms.cast.MediaTrack
 import com.google.android.gms.cast.framework.CastContext
 import com.google.android.gms.cast.framework.CastOptions
 import com.google.android.gms.cast.framework.CastSession
@@ -41,8 +45,14 @@ class CastOptionsProvider : OptionsProvider {
 /** A TV the phone can cast to. */
 data class CastTv(val id: String, val name: String)
 
+/** A subtitle file the TV can switch on. */
+data class CastSubtitle(val id: Long, val url: String, val name: String)
+
+/** Where a movie or episode is on the TV. */
+data class CastProgress(val positionMs: Long, val durationMs: Long, val playing: Boolean, val buffering: Boolean)
+
 /**
- * Casting live TV from the phone to a Chromecast. The TV fetches the stream itself, so the phone
+ * Casting from the phone to a Chromecast. The TV fetches the stream itself, so the phone
  * only says what to play. Call everything on the main thread.
  */
 class CastController private constructor(context: Context, private val cast: CastContext) {
@@ -64,7 +74,15 @@ class CastController private constructor(context: Context, private val cast: Cas
         .build()
     private var session: CastSession? = null
     private var client: RemoteMediaClient? = null
+    /** Goes up each time a movie or episode plays to its end on the TV. */
+    var titleEnds by mutableIntStateOf(0)
+        private set
     private var loaded: String? = null
+    // What is on the TV is a movie or episode, so leaving live TV must not stop it.
+    private var isTitle = false
+    private var started = false
+    // A title was already on the TV when the app came back, so the first live channel does not replace it.
+    private var holdLive = false
     // Counts loads, so the answer to one that a newer channel replaced is ignored.
     private var load = 0
 
@@ -77,6 +95,16 @@ class CastController private constructor(context: Context, private val cast: Cas
     private val status = object : RemoteMediaClient.Callback() {
         override fun onStatusUpdated() {
             val remote = client ?: return
+            if (remote.playerState == MediaStatus.PLAYER_STATE_PLAYING && loaded != null) {
+                started = true
+                error = null
+            }
+            if (isTitle && started && remote.playerState == MediaStatus.PLAYER_STATE_IDLE &&
+                remote.idleReason == MediaStatus.IDLE_REASON_FINISHED
+            ) {
+                started = false
+                titleEnds++
+            }
             if (remote.playerState == MediaStatus.PLAYER_STATE_IDLE && remote.idleReason == MediaStatus.IDLE_REASON_ERROR) {
                 DebugLog.log("cast", "The TV reported a playback error")
                 failed()
@@ -86,7 +114,10 @@ class CastController private constructor(context: Context, private val cast: Cas
 
     private val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarted(session: CastSession, sessionId: String) = attach(session)
-        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) = attach(session)
+        override fun onSessionResumed(session: CastSession, wasSuspended: Boolean) {
+            // A short network drop resumes the same session, and what was asked for is still there.
+            if (!wasSuspended) attach(session, resumed = true)
+        }
         override fun onSessionEnded(session: CastSession, error: Int) = detach()
         override fun onSessionStartFailed(session: CastSession, error: Int) {
             DebugLog.log("cast", "Could not connect to the TV, code $error")
@@ -103,7 +134,7 @@ class CastController private constructor(context: Context, private val cast: Cas
         cast.sessionManager.addSessionManagerListener(sessions, CastSession::class.java)
         router.addCallback(selector, routes)
         // A session from before the app was reopened carries on.
-        cast.sessionManager.currentCastSession?.takeIf { it.isConnected }?.let { attach(it) }
+        cast.sessionManager.currentCastSession?.takeIf { it.isConnected }?.let { attach(it, resumed = true) }
         refresh()
     }
 
@@ -122,46 +153,137 @@ class CastController private constructor(context: Context, private val cast: Cas
         detach()
     }
 
-    /** Puts a stream on the TV. Asking for the one already there does nothing. */
+    /** Puts a live stream on the TV. Asking for the one already there does nothing. */
     fun play(url: String, title: String, subtitle: String?, logo: String?) {
-        val remote = client ?: return
+        if (client == null) return
+        if (holdLive) {
+            holdLive = false
+            loaded = url
+            return
+        }
         if (url == loaded && error == null) return
         val type = castContentType(url)
         if (type == null) {
-            stopMedia()
+            stopLive()
             error = "This channel's stream type cannot be cast"
             return
         }
-        loaded = url
-        error = null
-        val mine = ++load
-        val metadata = MediaMetadata(MediaMetadata.MEDIA_TYPE_TV_SHOW).apply {
-            putString(MediaMetadata.KEY_TITLE, title)
-            if (subtitle != null) putString(MediaMetadata.KEY_SUBTITLE, subtitle)
-            if (!logo.isNullOrBlank()) addImage(WebImage(Uri.parse(logo)))
-        }
-        val media = MediaInfo.Builder(url)
-            .setStreamType(MediaInfo.STREAM_TYPE_LIVE)
-            .setContentType(type)
-            .setMetadata(metadata)
-            .build()
-        DebugLog.log("cast", "Casting $type from ${DebugLog.hostOf(url)}")
-        remote.load(MediaLoadRequestData.Builder().setMediaInfo(media).setAutoplay(true).build())
-            .setResultCallback { result ->
-                if (mine == load && !result.status.isSuccess) {
-                    DebugLog.log("cast", "The TV refused the stream, code ${result.status.statusCode}")
-                    failed()
-                }
-            }
+        isTitle = false
+        val info = media(url, type, MediaInfo.STREAM_TYPE_LIVE, MediaMetadata.MEDIA_TYPE_TV_SHOW, title, subtitle, logo)
+        send(url, info.build(), startMs = 0L, activeTracks = null)
     }
 
-    /** Takes the stream off the TV, so the provider connection is free, and stays connected. */
-    fun stopMedia() {
+    /** Puts a movie or episode on the TV from [startMs]. [active] is the subtitle that starts switched on. */
+    fun playTitle(
+        url: String,
+        title: String,
+        subtitle: String?,
+        art: String?,
+        startMs: Long,
+        subtitles: List<CastSubtitle> = emptyList(),
+        active: Long? = null
+    ) {
+        if (client == null) return
+        holdLive = false
+        isTitle = true
+        val type = castTitleType(url)
+        if (type == null) {
+            stop()
+            error = "This file type cannot be cast"
+            return
+        }
+        val tracks = subtitles.map {
+            MediaTrack.Builder(it.id, MediaTrack.TYPE_TEXT)
+                .setSubtype(MediaTrack.SUBTYPE_SUBTITLES)
+                .setName(it.name)
+                .setContentId(it.url)
+                .setContentType("text/vtt")
+                .build()
+        }
+        val info = media(url, type, MediaInfo.STREAM_TYPE_BUFFERED, MediaMetadata.MEDIA_TYPE_MOVIE, title, subtitle, art)
+        if (tracks.isNotEmpty()) info.setMediaTracks(tracks)
+        send(url, info.build(), startMs, active?.let { longArrayOf(it) })
+    }
+
+    /** Null until the TV has the title that was asked for. */
+    fun titleProgress(): CastProgress? {
+        val remote = client ?: return null
+        if (!isTitle || !started) return null
+        val state = remote.playerState
+        if (state == MediaStatus.PLAYER_STATE_IDLE || state == MediaStatus.PLAYER_STATE_UNKNOWN) return null
+        return CastProgress(
+            remote.approximateStreamPosition,
+            remote.streamDuration.coerceAtLeast(0L),
+            playing = state != MediaStatus.PLAYER_STATE_PAUSED,
+            buffering = state == MediaStatus.PLAYER_STATE_BUFFERING
+        )
+    }
+
+    fun togglePause() {
+        val remote = client ?: return
+        if (remote.playerState == MediaStatus.PLAYER_STATE_PAUSED) remote.play() else remote.pause()
+    }
+
+    fun seek(positionMs: Long) {
+        client?.seek(MediaSeekOptions.Builder().setPosition(positionMs.coerceAtLeast(0L)).build())
+    }
+
+    /** Switches a subtitle on, or all of them off. */
+    fun showSubtitle(id: Long?) {
+        client?.setActiveMediaTracks(if (id == null) LongArray(0) else longArrayOf(id))
+    }
+
+    /** Takes a live channel off the TV, so the provider connection is free, and stays connected. */
+    fun stopLive() {
+        if (!isTitle) stop()
+    }
+
+    /** Takes the movie or episode off the TV and stays connected. */
+    fun stopTitle() {
+        if (isTitle) stop()
+    }
+
+    private fun stop() {
         if (loaded == null) return
         loaded = null
+        started = false
         load++
         error = null
         client?.stop()
+    }
+
+    private fun media(
+        url: String,
+        type: String,
+        streamType: Int,
+        kind: Int,
+        title: String,
+        subtitle: String?,
+        art: String?
+    ): MediaInfo.Builder {
+        val metadata = MediaMetadata(kind).apply {
+            putString(MediaMetadata.KEY_TITLE, title)
+            if (subtitle != null) putString(MediaMetadata.KEY_SUBTITLE, subtitle)
+            if (!art.isNullOrBlank()) addImage(WebImage(Uri.parse(art)))
+        }
+        return MediaInfo.Builder(url).setStreamType(streamType).setContentType(type).setMetadata(metadata)
+    }
+
+    private fun send(url: String, info: MediaInfo, startMs: Long, activeTracks: LongArray?) {
+        val remote = client ?: return
+        loaded = url
+        started = false
+        error = null
+        val mine = ++load
+        DebugLog.log("cast", "Casting ${info.contentType} from ${DebugLog.hostOf(url)}")
+        val request = MediaLoadRequestData.Builder().setMediaInfo(info).setAutoplay(true).setCurrentTime(startMs)
+        if (activeTracks != null) request.setActiveTrackIds(activeTracks)
+        remote.load(request.build()).setResultCallback { result ->
+            if (mine == load && !result.status.isSuccess) {
+                DebugLog.log("cast", "The TV refused the stream, code ${result.status.statusCode}")
+                failed()
+            }
+        }
     }
 
     fun release() {
@@ -171,15 +293,20 @@ class CastController private constructor(context: Context, private val cast: Cas
     }
 
     private fun failed() {
-        error = "$deviceName could not play this channel"
+        error = "$deviceName could not play this"
     }
 
-    private fun attach(next: CastSession) {
+    private fun attach(next: CastSession, resumed: Boolean = false) {
+        // Already following this one. Starting over would lose track of what was just loaded.
+        if (next === session && client != null) return
         client?.unregisterCallback(status)
         session = next
         client = next.remoteMediaClient?.also { it.registerCallback(status) }
         loaded = null
+        started = false
         error = null
+        holdLive = resumed && client?.mediaInfo?.streamType == MediaInfo.STREAM_TYPE_BUFFERED
+        isTitle = holdLive
         deviceName = next.castDevice?.friendlyName ?: "the TV"
     }
 
@@ -188,6 +315,9 @@ class CastController private constructor(context: Context, private val cast: Cas
         session = null
         client = null
         loaded = null
+        started = false
+        isTitle = false
+        holdLive = false
         load++
         error = null
         deviceName = null

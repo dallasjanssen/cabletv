@@ -1280,32 +1280,7 @@ fun LiveTvScreen(
         }
 
         if (touch && panel == LivePanel.Cast && cast != null) {
-            DisposableEffect(cast) {
-                cast.search(true)
-                onDispose { cast.search(false) }
-            }
-            val connected = cast.deviceName
-            TouchMoreSheet(
-                title = if (connected == null) "Cast to a TV" else "Casting to $connected",
-                body = if (connected == null && cast.tvs.isEmpty()) {
-                    "Looking for TVs. The phone and the TV need to be on the same network."
-                } else null,
-                items = if (connected != null) {
-                    listOf(MoreItem("Stop casting", TvIcons.Close) {
-                        close()
-                        cast.disconnect()
-                    })
-                } else {
-                    cast.tvs.map { tv ->
-                        MoreItem(tv.name, TvIcons.Tv) {
-                            close()
-                            cast.connect(tv)
-                        }
-                    }
-                },
-                onClose = { close() },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            CastSheet(cast, onClose = { close() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         if (touch && panel == LivePanel.Options && current != null) {

@@ -644,7 +644,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         if (tv.deviceName == null) return@LaunchedEffect
         val ch = current
         if (!liveActive || ch == null || castUrl == null) {
-            tv.stopMedia()
+            tv.stopLive()
             return@LaunchedEffect
         }
         delay(playerOptions.zapDelayMs.coerceIn(0, 5_000).toLong())
@@ -656,7 +656,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
             castUrl
         }
         if (address == null) {
-            tv.stopMedia()
+            tv.stopLive()
             showToast("That channel did not start")
             return@LaunchedEffect
         }
@@ -1600,6 +1600,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         recents = recents
                     )
                     Screen.OnDemand -> OnDemandScreen(
+                        cast = cast,
                         nav = nav,
                         settings = settings,
                         jellyfinToken = jellyfinToken,

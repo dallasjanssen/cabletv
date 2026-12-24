@@ -167,7 +167,8 @@ fun OnDemandScreen(
     onLeaveDetail: () -> Unit,
     jellyfinToken: String = "",
     jellyfinUserId: String = "",
-    requireUnlock: (VodItem, () -> Unit) -> Unit = { _, go -> go() }
+    requireUnlock: (VodItem, () -> Unit) -> Unit = { _, go -> go() },
+    cast: CastController? = null
 ) {
     val token = jellyfinToken.ifBlank { settings.jellyfinToken }
     val userId = jellyfinUserId.ifBlank { settings.jellyfinUserId }
@@ -276,20 +277,41 @@ fun OnDemandScreen(
             // A fresh player for each title, so its saved place, its Jellyfin report and the
             // next episode prompt always belong to the title that was playing.
             key(nowPlaying.source, nowPlaying.id) {
-                VodPlayer(
-                    item = nowPlaying,
-                    startOver = startOver,
-                    store = userState,
-                    jellyfin = if (nowPlaying.source == "jellyfin") jellyfin else null,
-                    nextEpisode = if (at >= 0) list.getOrNull(at + 1) else null,
-                    onPlayNext = { play(it, fromStart = true) },
-                    onExit = {
-                        playing = null
-                        resumeTick++
-                        onPlaybackEnded()
-                        if (openDetail == null && openedFromElsewhere) onLeaveDetail()
-                    }
-                )
+                // Where this title was left when it moved between the phone and the TV.
+                val handoff = remember { CastHandoff() }
+                val next = if (at >= 0) list.getOrNull(at + 1) else null
+                val client = if (nowPlaying.source == "jellyfin") jellyfin else null
+                val exit = {
+                    playing = null
+                    resumeTick++
+                    onPlaybackEnded()
+                    if (openDetail == null && openedFromElsewhere) onLeaveDetail()
+                }
+                if (cast?.deviceName != null) {
+                    CastVodScreen(
+                        cast = cast,
+                        item = nowPlaying,
+                        handoff = handoff,
+                        startOver = startOver,
+                        store = userState,
+                        jellyfin = client,
+                        nextEpisode = next,
+                        onPlayNext = { play(it, fromStart = true) },
+                        onExit = exit
+                    )
+                } else {
+                    VodPlayer(
+                        item = nowPlaying,
+                        startOver = startOver,
+                        store = userState,
+                        jellyfin = client,
+                        nextEpisode = next,
+                        onPlayNext = { play(it, fromStart = true) },
+                        onExit = exit,
+                        cast = cast,
+                        handoff = handoff
+                    )
+                }
             }
         }
         openDetail != null -> {
@@ -778,7 +800,9 @@ internal fun VodPlayer(
     jellyfin: JellyfinClient?,
     nextEpisode: VodItem?,
     onPlayNext: (VodItem) -> Unit,
-    onExit: () -> Unit
+    onExit: () -> Unit,
+    cast: CastController? = null,
+    handoff: CastHandoff? = null
 ) {
     val context = LocalContext.current
     val lifecycle = (context as? ComponentActivity)?.lifecycle
@@ -790,6 +814,7 @@ internal fun VodPlayer(
     var attempt by remember { mutableIntStateOf(0) }
     var controls by remember { mutableStateOf(true) }
     var tracks by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
     var playingNow by remember { mutableStateOf(true) }
     // Playing or paused as the viewer chose, which stays steady while the stream buffers.
     var wantsPlay by remember { mutableStateOf(true) }
@@ -902,6 +927,8 @@ internal fun VodPlayer(
         player.addListener(listener)
         onDispose {
             savePosition()
+            // Only a title that got as far as loading has a place worth handing over.
+            if (player.duration > 0) handoff?.positionMs = player.currentPosition
             jellyfin?.let { c ->
                 val at = player.currentPosition
                 Thread { runCatching { c.reportStopped(item.id, at) } }.start()
@@ -965,7 +992,7 @@ internal fun VodPlayer(
 
     LaunchedEffect(item.streamUrl, attempt) {
         failure = null
-        val start = if (startOver) 0L else store.resumePosition(item)
+        val start = handoff?.take() ?: if (startOver) 0L else store.resumePosition(item)
         val started = runCatching {
             player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
             player.setMediaItem(MediaItem.fromUri(item.streamUrl), start)
@@ -1219,7 +1246,8 @@ internal fun VodPlayer(
                         seek = { if (duration > 0L) seekToFraction(it.toFloat() / duration) },
                         tracks = { tracks = true },
                         next = nextEpisode?.let { next -> { onPlayNext(next) } }
-                    )
+                    ),
+                    onCast = cast?.let { { picking = true } }
                 )
             } else if (skipNow != null) {
                 PillButton(skipNow.first, skipNow.second, icon = TvIcons.Next, modifier = Modifier.align(Alignment.BottomEnd).padding(24.dp))
@@ -1230,6 +1258,12 @@ internal fun VodPlayer(
                     Modifier.align(if (tapped < 0L) Alignment.CenterStart else Alignment.CenterEnd)
                 )
             }
+        }
+
+        if (picking && cast != null) {
+            BackHandler { picking = false }
+            Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { picking = false }))
+            CastSheet(cast, onClose = { picking = false }, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         if (!touch && controls && !tracks) {
