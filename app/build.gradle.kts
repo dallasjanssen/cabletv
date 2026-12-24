@@ -86,6 +86,10 @@ dependencies {
     // Draws the sign-in QR code on the TV.
     implementation("com.google.zxing:core:3.5.3")
 
+    // Casting live TV from the phone to a Chromecast.
+    implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
+    implementation("androidx.mediarouter:mediarouter:1.7.0")
+
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

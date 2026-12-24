@@ -174,6 +174,26 @@ class JellyfinClient(server: String, private val token: String, private val user
             getJson("/Shows/$seriesId/Episodes?UserId=$userId&Fields=Overview").getJSONArray("Items")
         )
 
+    fun castStreams(itemId: String): CastStreams =
+        parseCastStreams(getJson("/Users/$userId/Items/$itemId?Fields=MediaSources"), itemId)
+
+    fun castUrl(itemId: String, mediaSourceId: String, playSession: String, audioIndex: Int?, burnSubtitle: Int?): String =
+        jellyfinCastUrl(base, itemId, mediaSourceId, token, playSession, audioIndex, burnSubtitle)
+
+    /** A text subtitle as WebVTT, which the receiver reads by itself. */
+    fun subtitleUrl(itemId: String, mediaSourceId: String, index: Int): String =
+        "$base/Videos/$itemId/$mediaSourceId/Subtitles/$index/0/Stream.vtt?api_key=$token"
+
+    /** Ends the server's conversion for a cast that stopped. */
+    fun stopCastEncoding(playSession: String) {
+        val req = Request.Builder()
+            .url("$base/Videos/ActiveEncodings?deviceId=$JELLYFIN_CAST_DEVICE&playSessionId=$playSession")
+            .header("Authorization", authHeader())
+            .delete()
+            .build()
+        http.newCall(req).execute().close()
+    }
+
     /** Tells the server playback started. Positions are in milliseconds, converted to Jellyfin ticks. */
     fun reportStart(itemId: String, positionMs: Long) = report("/Sessions/Playing", itemId, positionMs, false)
 

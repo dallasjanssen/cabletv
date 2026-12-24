@@ -522,7 +522,7 @@ fun LiveVideo(player: LivePlayer, modifier: Modifier = Modifier) {
     }
 }
 
-private enum class LivePanel { None, Options, Channels, Replay, Tracks }
+private enum class LivePanel { None, Options, Channels, Replay, Tracks, Cast }
 
 /**
  * Full-screen live TV. Up and down change channel. OK opens a bar with everything you can do,
@@ -568,7 +568,8 @@ fun LiveTvScreen(
     onUnlock: () -> Unit = {},
     overlayOpen: Boolean = false,
     onReload: () -> Unit = {},
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    cast: CastController? = null
 ) {
     val context = LocalContext.current
     val current = channels.getOrNull(index)
@@ -1004,6 +1005,11 @@ fun LiveTvScreen(
                 TouchProblem("Your channels did not load", "${error.trim().trimEnd('.')}. Check your login in Settings, Live TV.", "Try again", TvIcons.Replay, onReload)
             channels.isEmpty() -> TouchProblem("No channels yet", "Add your TV provider in Settings, Live TV.", "Settings", TvIcons.Settings, onOpenSettings)
             locked -> TouchProblem("This channel is locked", "Enter the PIN to watch it, or pick another channel.", "Enter PIN", TvIcons.Lock, onUnlock)
+            cast?.deviceName != null -> TouchProblem(
+                cast.error ?: "Casting to ${cast.deviceName}",
+                if (cast.error == null) "Change channels here and the TV follows." else "Try another channel, or watch on this phone.",
+                "Stop casting", TvIcons.Cast
+            ) { cast.disconnect() }
             player.failed && replaying -> TouchProblem("The replay did not start", "The provider did not send this replay.", "Try again", TvIcons.Replay) { player.retry() }
             player.failed && player.limited ->
                 TouchProblem("Too many streams for this provider", "Stop a recording or another picture, then try again.", "Try again", TvIcons.Replay) { player.retry() }
@@ -1263,13 +1269,18 @@ fun LiveTvScreen(
                     },
                     tracks = { open(LivePanel.Tracks) },
                     more = { open(LivePanel.Options) }
-                )
+                ),
+                onCast = if (cast == null) null else ({ open(LivePanel.Cast) })
             )
         }
 
         // An open panel dims the picture, and a tap beside it closes it.
         if (touch && panel != LivePanel.None) {
             Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { close() }))
+        }
+
+        if (touch && panel == LivePanel.Cast && cast != null) {
+            CastSheet(cast, onClose = { close() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
 
         if (touch && panel == LivePanel.Options && current != null) {

@@ -70,6 +70,7 @@ object TvIcons {
     val Back = outline("back", "M15 6l-6 6 6 6")
     val Settings = outline("settings", "M4 7h9M19 7h1M4 17h1M11 17h9", "M19 7a3 3 0 1 1-6 0a3 3 0 1 1 6 0z", "M11 17a3 3 0 1 1-6 0a3 3 0 1 1 6 0z")
     val ChevronUp = outline("chevronUp", "M6 15l6-6 6 6")
+    val Cast = outline("cast", "M3 8V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6", "M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4M3 20h.01")
     val Close = outline("close", "M6 6l12 12M18 6L6 18")
     val More = filled(
         "more",
