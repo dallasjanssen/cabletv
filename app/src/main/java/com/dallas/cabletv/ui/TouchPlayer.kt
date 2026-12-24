@@ -320,7 +320,9 @@ fun TouchLiveControls(
     forwardSec: Int,
     turn: ScreenTurn,
     problem: TouchProblem?,
-    actions: LiveTouchActions
+    actions: LiveTouchActions,
+    /** Opens the list of TVs to cast to. Null where casting is not available. */
+    onCast: (() -> Unit)? = null
 ) {
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
@@ -362,6 +364,7 @@ fun TouchLiveControls(
                     Text(now?.title ?: "No guide information", style = TvType.Small, color = Tv.Ink2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (onCast != null) TouchIconButton(TvIcons.Cast, "Cast to a TV", onCast)
             TurnButton(turn)
         },
         middle = {

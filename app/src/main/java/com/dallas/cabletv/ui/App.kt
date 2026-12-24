@@ -101,6 +101,7 @@ import com.dallas.cabletv.data.VodItem
 import com.dallas.cabletv.data.isFlaggedVod
 import com.dallas.cabletv.data.XtreamClient
 import com.dallas.cabletv.data.companion.isTelevision
+import com.dallas.cabletv.data.proxiedStreamUrl
 import com.dallas.cabletv.data.companion.server.AppCompanionBackend
 import com.dallas.cabletv.data.companion.server.CompanionHooks
 import com.dallas.cabletv.data.companion.server.CompanionPrefs
@@ -496,6 +497,10 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     // ------------------------------------------------------------ Live player
     val live = remember { LivePlayer(context) }
     DisposableEffect(Unit) { onDispose { live.release() } }
+    // Casting from the phone. A TV never casts, so it does not start Google's library.
+    val cast = remember { if (isTelevision(context)) null else CastController.create(context) }
+    DisposableEffect(Unit) { onDispose { cast?.release() } }
+    val casting = cast?.deviceName != null
     // Tells Google Home, the Google TV Now Playing panel and the Assistant what is on. Released
     // before the player, because effects are disposed in reverse order.
     val nowPlaying = remember { NowPlayingSession(context, "live", live.exo) }
@@ -596,8 +601,9 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
     val playUrl = if (channelLocked) null else replay ?: shownChannel?.streamUrl
     // The Stalker channel whose failure was already announced, so retries do not repeat the toast.
     var stalkerToastFor by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(playUrl, liveActive, foreground, shownChannel?.origin, live.reloadRequests) {
-        if (!liveActive || !foreground || playUrl == null) {
+    LaunchedEffect(playUrl, liveActive, foreground, shownChannel?.origin, live.reloadRequests, casting) {
+        // While casting the TV plays the stream, so the phone lets go of the provider connection.
+        if (!liveActive || !foreground || playUrl == null || casting) {
             live.stop()
             return@LaunchedEffect
         }
@@ -626,6 +632,35 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
         } else {
             live.play(playUrl, if (replay == null) ch?.fallbackStreamUrl else null, replay = replay != null)
         }
+    }
+
+    // The TV follows the chosen channel, not one the channel list is only previewing. It keeps playing
+    // while the phone is locked or in another app.
+    val castLocked = current != null && lockedNow(current)
+    val castReplay = replayUrl?.takeIf { replayChannelId == current?.id }
+    val castUrl = if (castLocked) null else castReplay ?: current?.streamUrl
+    LaunchedEffect(cast?.deviceName, current?.id, castUrl, liveActive) {
+        val tv = cast ?: return@LaunchedEffect
+        if (tv.deviceName == null) return@LaunchedEffect
+        val ch = current
+        if (!liveActive || ch == null || castUrl == null) {
+            tv.stopMedia()
+            return@LaunchedEffect
+        }
+        delay(playerOptions.zapDelayMs.coerceIn(0, 5_000).toLong())
+        val address = if (castReplay == null && ch.origin == "stalker") {
+            val portal = stalker
+            if (portal == null) null
+            else withContext(Dispatchers.IO) { runCatching { portal.resolveLink(ch.streamUrl) }.getOrNull() }
+        } else {
+            castUrl
+        }
+        if (address == null) {
+            tv.stopMedia()
+            showToast("That channel did not start")
+            return@LaunchedEffect
+        }
+        tv.play(proxiedStreamUrl(address, playerOptions.udpProxy), ch.name, guide.nowNext(ch)?.now?.title, ch.logo)
     }
 
     fun returnToLive(message: String) {
@@ -1447,6 +1482,7 @@ fun CableApp(store: SettingsStore, link: String? = null, onLinkHandled: () -> Un
                         }
                     )
                     Screen.Live -> LiveTvScreen(
+                        cast = cast,
                         channels = channels,
                         index = index,
                         player = live,

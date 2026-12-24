@@ -22,6 +22,12 @@ The screens are laid out for Android TV's 960 by 540 grid, with one typeface (Fi
 - **First launch**: with nothing set up, the app opens on a QR code. Focus starts on New code.
 - **On a phone**: the app opens on My TVs, a remote and settings companion for your TVs. See Phone companion below.
 
+## Casting from a phone
+
+In the phone's live TV player, the Cast button at the top sends the channel to a TV with Chromecast built in, which does not need Cable TV installed. The TV plays the stream itself, the phone changes channels, and **Stop casting** brings the picture back. The phone needs Google Play services and the same network as the TV.
+
+This first version is live TV only. A channel casts when its stream is HLS (`.m3u8`) and the provider lets the receiver fetch it. Raw `.ts` streams cannot be cast, and the sleep timer does not stop a cast.
+
 ## Remote and keyboard controls
 
 | Action | Remote |
