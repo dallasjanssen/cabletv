@@ -268,6 +268,7 @@ fun OnDemandScreen(
         }
     }
 
+    val castChoice = remember { CastChoice() }
     val nowPlaying = playing
     val openDetail = detail
     when {
@@ -295,7 +296,8 @@ fun OnDemandScreen(
                         startOver = startOver,
                         store = userState,
                         jellyfin = client,
-                        nextEpisode = next,
+                        following = if (at >= 0) list.drop(at + 1) else emptyList(),
+                        choice = castChoice,
                         onPlayNext = { play(it, fromStart = true) },
                         onExit = exit
                     )

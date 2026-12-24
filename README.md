@@ -26,7 +26,7 @@ The screens are laid out for Android TV's 960 by 540 grid, with one typeface (Fi
 
 In the phone's live TV player, the Cast button at the top sends the channel to a TV with Chromecast built in, which does not need Cable TV installed. The TV plays the stream itself, the phone changes channels, and **Stop casting** brings the picture back. The phone needs Google Play services and the same network as the TV.
 
-Movies and shows have the same button. Playback moves to the TV at the same spot, keeps your place and reports to Jellyfin, and **Stop casting** carries on where the TV was. Jellyfin titles are sent as HLS, so the server converts formats the TV cannot play, which needs transcoding allowed for your user. The TV has to reach the Jellyfin address itself. Provider titles are sent as they are: MP4 plays, MKV depends on the TV, and AVI cannot be cast. The next episode follows while the app is open.
+Movies and shows have the same button. Playback moves to the TV at the same spot, keeps your place and reports to Jellyfin, and **Stop casting** carries on where the TV was. Jellyfin titles are sent as HLS, so the server converts formats the TV cannot play, which needs transcoding allowed for your user. The TV has to reach the Jellyfin address itself. Provider titles are sent as they are: MP4 plays, MKV depends on the TV, and AVI cannot be cast. The next episode follows by itself, also with the phone locked, because the TV is given the next ten ahead of time. The phone marks what was watched when you open the app again.
 
 A live channel casts when its stream is HLS (`.m3u8`) and the provider lets the receiver fetch it. Raw `.ts` streams cannot be cast, and the sleep timer does not stop a cast.
 

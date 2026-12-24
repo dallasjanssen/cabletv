@@ -61,6 +61,61 @@ fun CastSheet(cast: CastController, onClose: () -> Unit, modifier: Modifier = Mo
     )
 }
 
+/** The sound and subtitles last picked, by name, so the next episode starts the same way. */
+internal class CastChoice {
+    var audio: String? = null
+    var subtitle: String? = null
+    var subtitlesOff = false
+
+    fun audioIn(streams: CastStreams): Int? = streams.audio.firstOrNull { it.name == audio }?.index
+
+    fun subtitleIn(streams: CastStreams): Int? {
+        if (subtitlesOff) return null
+        return (streams.subtitles.firstOrNull { it.name == subtitle }
+            ?: streams.subtitles.firstOrNull { it.isForced && it.isText })?.index
+    }
+}
+
+/** How many episodes are handed to the TV ahead of the one playing. */
+private const val QUEUE_AHEAD = 10
+
+private fun castKey(item: VodItem) = "${item.source}:${item.id}"
+
+private fun castDetail(item: VodItem): String? =
+    if (item.type == "Episode") {
+        listOfNotNull(episodeLabel(item), item.name.takeIf { item.seriesName != null }).joinToString(" · ")
+    } else {
+        item.year?.toString()
+    }
+
+private fun castTitle(
+    item: VodItem,
+    jellyfin: JellyfinClient?,
+    streams: CastStreams?,
+    session: String,
+    audio: Int?,
+    subtitle: Int?
+): CastTitle {
+    val source = streams?.mediaSourceId ?: item.id
+    val text = if (jellyfin == null) emptyList() else streams?.subtitles.orEmpty().filter { it.isText }.map {
+        CastSubtitle(it.index + 1L, jellyfin.subtitleUrl(item.id, source, it.index), it.name)
+    }
+    // A subtitle that is not text is drawn into the picture by the server.
+    val burn = subtitle?.takeIf { chosen -> streams?.subtitles?.any { it.index == chosen && !it.isText } == true }
+    return CastTitle(
+        key = castKey(item),
+        session = session,
+        url = jellyfin?.castUrl(item.id, source, session, audio, burn) ?: item.streamUrl,
+        title = cleanDisplayName(item.seriesName ?: item.name),
+        subtitle = castDetail(item),
+        art = item.posterUrl,
+        subtitles = text,
+        active = subtitle?.let { chosen -> text.firstOrNull { it.id == chosen + 1L }?.id }
+    )
+}
+
+private fun newSession() = UUID.randomUUID().toString().replace("-", "")
+
 private enum class CastPanel { None, Tv, Tracks }
 
 /**
@@ -83,11 +138,16 @@ internal fun CastVodScreen(
     startOver: Boolean,
     store: UserStateStore,
     jellyfin: JellyfinClient?,
-    nextEpisode: VodItem?,
+    following: List<VodItem>,
+    choice: CastChoice,
     onPlayNext: (VodItem) -> Unit,
     onExit: () -> Unit
 ) {
     val turn = rememberScreenTurn()
+    val nextEpisode = following.firstOrNull()
+    val key = castKey(item)
+    // The TV went on to this episode by itself, so it is already playing and is not sent again.
+    val adopted = remember { cast.titleKey == key }
     var position by remember { mutableLongStateOf(0L) }
     // False until the starting place is known, and again until the TV has been given this title.
     var placed by remember { mutableStateOf(false) }
@@ -103,11 +163,7 @@ internal fun CastVodScreen(
     var subtitle by remember { mutableStateOf<Int?>(null) }
     var segments by remember { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
     val title = cleanDisplayName(item.seriesName ?: item.name)
-    val detail = if (item.type == "Episode") {
-        listOfNotNull(episodeLabel(item), item.name.takeIf { item.seriesName != null }).joinToString(" · ")
-    } else {
-        item.year?.toString()
-    }
+    val detail = castDetail(item)
 
     // A subtitle that is not text is drawn into the picture by the server, so choosing it starts the video again.
     val burn = subtitle?.takeIf { chosen -> streams?.subtitles?.any { it.index == chosen && !it.isText } == true }
@@ -121,36 +177,50 @@ internal fun CastVodScreen(
         val c = jellyfin ?: return@LaunchedEffect
         val found = withContext(Dispatchers.IO) { runCatching { c.castStreams(item.id) }.getOrNull() }
         streams = found
-        subtitle = found?.subtitles?.firstOrNull { it.isForced && it.isText }?.index
+        if (found != null) {
+            subtitle = choice.subtitleIn(found)
+            if (adopted) cast.showSubtitle(subtitle?.let { it + 1L }) else audio = choice.audioIn(found)
+        }
         ready = true
         segments = withContext(Dispatchers.IO) { runCatching { c.segments(item.id) }.getOrDefault(emptyList()) }
     }
 
     // Loads the title, and loads it again from the same place when the sound or a drawn-in subtitle changes.
-    val session = remember(cast.deviceName, ready, audio, burn) { UUID.randomUUID().toString().replace("-", "") }
+    val session = remember(cast.deviceName, ready, audio, burn) {
+        cast.titleSession.takeIf { adopted && audio == null && burn == null } ?: newSession()
+    }
     LaunchedEffect(session) {
         if (!placed) {
-            val start = handoff.take() ?: if (startOver) 0L else store.resumePosition(item)
+            val start = handoff.take() ?: if (adopted || startOver) 0L else store.resumePosition(item)
             position = start
             placed = true
             jellyfin?.let { c -> launch(Dispatchers.IO) { runCatching { c.reportStart(item.id, start) } } }
         }
+        if (adopted && audio == null && burn == null) {
+            sent = true
+            return@LaunchedEffect
+        }
         if (!ready) return@LaunchedEffect
         loading = true
-        val source = streams?.mediaSourceId ?: item.id
-        val text = if (jellyfin == null) emptyList() else streams?.subtitles.orEmpty().filter { it.isText }.map {
-            CastSubtitle(it.index + 1L, jellyfin.subtitleUrl(item.id, source, it.index), it.name)
-        }
-        cast.playTitle(
-            url = jellyfin?.castUrl(item.id, source, session, audio, burn) ?: item.streamUrl,
-            title = title,
-            subtitle = detail,
-            art = item.posterUrl,
-            startMs = position,
-            subtitles = text,
-            active = subtitle?.let { chosen -> text.firstOrNull { it.id == chosen + 1L }?.id }
-        )
+        val sound = audio ?: streams?.let { choice.audioIn(it) }
+        cast.playTitle(castTitle(item, jellyfin, streams, session, sound, subtitle), position)
         sent = true
+    }
+    // Hands the TV the episodes after this one, once this one is playing.
+    LaunchedEffect(session, following.firstOrNull()?.id) {
+        // Adding to the queue before the TV has this title would be lost.
+        while (!sent || cast.titleKey != key || cast.titleProgress() == null) delay(500)
+        val ahead = following.take(QUEUE_AHEAD)
+        val titles = withContext(Dispatchers.IO) {
+            ahead.map { episode ->
+                val found = jellyfin?.let { c -> runCatching { c.castStreams(episode.id) }.getOrNull() }
+                castTitle(
+                    episode, jellyfin, found, newSession(),
+                    found?.let { choice.audioIn(it) }, found?.let { choice.subtitleIn(it) }
+                )
+            }
+        }
+        cast.queueTitles(titles)
     }
     DisposableEffect(session) {
         onDispose {
@@ -163,7 +233,7 @@ internal fun CastVodScreen(
         while (true) {
             delay(500)
             // Until this title is sent, what the TV reports belongs to the one before it.
-            if (!sent) continue
+            if (!sent || cast.titleKey != key) continue
             val now = cast.titleProgress() ?: continue
             position = now.positionMs
             if (now.durationMs > 0L) duration = now.durationMs
@@ -192,9 +262,25 @@ internal fun CastVodScreen(
         }
     }
 
-    val endsAtStart = remember { cast.titleEnds }
-    LaunchedEffect(cast.titleEnds) {
-        if (cast.titleEnds == endsAtStart) return@LaunchedEffect
+    // The TV moved on to a queued episode. This one, and any it passed while the phone was away, are watched.
+    LaunchedEffect(cast.titleKey, sent) {
+        val now = cast.titleKey ?: return@LaunchedEffect
+        if (!sent || now == key) return@LaunchedEffect
+        val reached = following.indexOfFirst { castKey(it) == now }
+        if (reached < 0) return@LaunchedEffect
+        if (duration > 0L) position = duration
+        following.take(reached).forEach { passed ->
+            val length = (passed.runtimeMinutes ?: 0) * 60_000L
+            if (length > 0L) {
+                store.saveResume(passed, length, length)
+                jellyfin?.let { c -> Thread { runCatching { c.reportStopped(passed.id, length) } }.start() }
+            }
+        }
+        onPlayNext(following[reached])
+    }
+
+    LaunchedEffect(cast.finishedKey) {
+        if (cast.finishedKey != key) return@LaunchedEffect
         if (duration > 0L) position = duration
         if (nextEpisode != null) {
             onPlayNext(nextEpisode)
@@ -253,10 +339,11 @@ internal fun CastVodScreen(
             val found = streams
             val items = buildList {
                 if (found != null && found.audio.size > 1) {
-                    val current = audio ?: (found.audio.firstOrNull { it.isDefault } ?: found.audio.first()).index
+                    val current = audio ?: choice.audioIn(found) ?: (found.audio.firstOrNull { it.isDefault } ?: found.audio.first()).index
                     found.audio.forEach { track ->
                         add(MoreItem(track.name, TvIcons.Captions, if (track.index == current) "On" else null) {
                             audio = track.index
+                            choice.audio = track.name
                             panel = CastPanel.None
                         })
                     }
@@ -264,12 +351,15 @@ internal fun CastVodScreen(
                 if (found != null && found.subtitles.isNotEmpty()) {
                     add(MoreItem("Subtitles off", TvIcons.Captions, if (subtitle == null) "On" else null) {
                         subtitle = null
+                        choice.subtitlesOff = true
                         cast.showSubtitle(null)
                         panel = CastPanel.None
                     })
                     found.subtitles.forEach { track ->
                         add(MoreItem(track.name, TvIcons.Captions, if (track.index == subtitle) "On" else null) {
                             subtitle = track.index
+                            choice.subtitle = track.name
+                            choice.subtitlesOff = false
                             if (track.isText) cast.showSubtitle(track.index + 1L)
                             panel = CastPanel.None
                         })
