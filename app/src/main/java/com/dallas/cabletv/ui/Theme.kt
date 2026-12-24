@@ -1,5 +1,7 @@
 package com.dallas.cabletv.ui
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -288,6 +290,16 @@ private fun Modifier.clickOrHold(onClick: () -> Unit, onHold: () -> Unit): Modif
 }
 
 /** A rounded button. Translucent at rest, white when focused. */
+/**
+ * A row of buttons that scrolls sideways. A focused button grows a little, and a plain scrolling row
+ * would cut that off at its edges, so there is room inside it while the buttons stay where they were.
+ */
+@Composable
+fun Modifier.scrollingButtons(): Modifier =
+    offset(x = -FOCUS_ROOM).horizontalScroll(rememberScrollState()).padding(horizontal = FOCUS_ROOM)
+
+private val FOCUS_ROOM = 12.dp
+
 @Composable
 fun PillButton(
     text: String,

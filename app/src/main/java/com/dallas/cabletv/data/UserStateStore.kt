@@ -109,7 +109,9 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         val key = resumeKey(item)
         if (durationMs <= 0 || positionMs < 30_000L || positionMs > durationMs * 0.95) {
             all.remove(key)
+            if (durationMs > 0) settle(item, watched = if (positionMs > durationMs * 0.95) true else null)
         } else {
+            unsettle(item)
             all.put(
                 key,
                 JSONObject()
@@ -138,7 +140,40 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
      */
     fun resumePosition(item: VodItem): Long {
         val local = resumeObject().optJSONObject(resumeKey(item))?.optLong("pos") ?: 0L
-        return if (local > 0L) local else item.positionMs
+        return when {
+            local > 0L -> local
+            settled(item) != null -> 0L
+            else -> item.positionMs
+        }
+    }
+
+    /** True or false when the title was finished or marked here since [item] was loaded, else null. */
+    fun watchedHere(item: VodItem): Boolean? = settled(item)?.watched
+
+    private fun settled(item: VodItem): SettledTitle? {
+        val o = settledObject().optJSONObject(resumeKey(item)) ?: return null
+        val watched = if (o.has("watched")) o.optBoolean("watched") else null
+        return SettledTitle(o.optLong("pos"), o.optBoolean("played"), watched).takeIf { it.appliesTo(item) }
+    }
+
+    private fun settle(item: VodItem, watched: Boolean?) {
+        val all = settledObject()
+        val entry = JSONObject().put("pos", item.positionMs).put("played", item.played)
+        // Dropping the saved place does not undo a title having been watched.
+        (watched ?: settled(item)?.watched)?.let { entry.put("watched", it) }
+        all.put(resumeKey(item), entry)
+        prefs.edit().putString(K_SETTLED, all.toString()).apply()
+    }
+
+    private fun unsettle(item: VodItem) {
+        val all = settledObject()
+        if (all.remove(resumeKey(item)) != null) prefs.edit().putString(K_SETTLED, all.toString()).apply()
+    }
+
+    private fun settledObject(): JSONObject = try {
+        JSONObject(prefs.getString(K_SETTLED, "{}") ?: "{}")
+    } catch (e: Exception) {
+        JSONObject()
     }
 
     /** When a title last had its place saved here, in milliseconds since 1970. Zero when it has not. */
@@ -190,7 +225,8 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
     }
 
     /** Forgets the saved place for a title, for when it is marked watched or unwatched. */
-    fun clearResume(item: VodItem) {
+    fun clearResume(item: VodItem, watched: Boolean) {
+        settle(item, watched)
         val all = resumeObject()
         all.remove(resumeKey(item))
         prefs.edit().putString(K_RESUME, all.toString()).apply()
@@ -292,6 +328,7 @@ class UserStateStore(context: Context, profileId: String = ProfileStore.DEFAULT_
         const val K_RECENT = "recent_channels"
         const val K_RESUME = "resume_points"
         const val K_SERIES = "series_progress"
+        const val K_SETTLED = "vod_settled"
         const val K_HIDDEN = "hidden_filters"
         const val K_REMIND = "reminders"
         const val K_PINNED = "pinned_categories"

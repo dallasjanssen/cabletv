@@ -317,6 +317,9 @@ fun OnDemandScreen(
             }
         }
         openDetail != null -> {
+            // Coming back from playback, this page is drawn before the player has saved its place.
+            // Effects run after that, so the place is read once more.
+            LaunchedEffect(Unit) { resumeTick++ }
             BackHandler {
                 detail = null
                 if (openedFromElsewhere) onLeaveDetail()
@@ -504,7 +507,7 @@ private fun DetailScreen(
     val isSeries = item.type == "Series"
     // Watched state changed on this page. Lists below it read these, so they show the change at once.
     var watchedTick by remember(item.id) { mutableIntStateOf(0) }
-    var movieWatched by remember(item.id) { mutableStateOf(item.played) }
+    var movieWatched by remember(item.id, resumeTick) { mutableStateOf(store.watchedHere(item) ?: item.played) }
     var episodeOverrides by remember(item.id) { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var watchedNote by remember(item.id) { mutableStateOf<String?>(null) }
     val resumeMs = remember(item.id, resumeTick, watchedTick) { if (isSeries) 0L else store.resumePosition(item) }
@@ -517,7 +520,7 @@ private fun DetailScreen(
     }
     val watched = remember(saved) { saved.filter { it.second >= WATCHED_FRACTION }.map { it.first.id }.toSet() }
     // An episode is watched when the viewer marked it, or when Jellyfin or a saved place says so.
-    fun isWatched(ep: VodItem): Boolean = episodeOverrides[ep.id] ?: (ep.played || ep.id in watched)
+    fun isWatched(ep: VodItem): Boolean = episodeOverrides[ep.id] ?: store.watchedHere(ep) ?: (ep.played || ep.id in watched)
     // For a show, Resume picks the episode watched most recently. When that one was watched to the
     // end, the one after it plays. Otherwise the first unwatched one.
     val latest = saved.firstOrNull()
@@ -531,7 +534,7 @@ private fun DetailScreen(
     val shown = remember(episodes, shownSeason) { list.filter { shownSeason == null || it.season == shownSeason } }
 
     val touch = LocalTouch.current
-    LaunchedEffect(item.id, episodes != null) {
+    LaunchedEffect(item.id, episodes != null, resumeMs > 0) {
         // Only moves the highlight, so there is nothing to do on a phone. The list keeps its own place.
         if (touch) return@LaunchedEffect
         withFrameNanos { }
@@ -574,7 +577,7 @@ private fun DetailScreen(
                 }
                 val ok = remote.filterIndexed { i, _ -> done[i] }
                 if (ok.isNotEmpty()) {
-                    ok.forEach { store.clearResume(it) }
+                    ok.forEach { store.clearResume(it, watchedNow) }
                     if (!isSeries) movieWatched = watchedNow
                     episodeOverrides = episodeOverrides + ok.associate { it.id to watchedNow }
                     watchedTick++
@@ -615,7 +618,7 @@ private fun DetailScreen(
                 }
             }
             Spacer(Modifier.height(4.dp))
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.scrollingButtons(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 when {
                     !isSeries && resumeMs > 0 -> {
                         PillButton("Resume from ${formatPosition(resumeMs)}", { onPlay(item, false) }, icon = TvIcons.Play, modifier = Modifier.focusRequester(primary))
