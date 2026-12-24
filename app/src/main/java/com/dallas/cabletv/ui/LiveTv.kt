@@ -1659,7 +1659,7 @@ private fun OptionsBar(
             }
             Spacer(Modifier.height(16.dp))
             Row(
-                Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 2.dp),
+                Modifier.scrollingButtons().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 PillButton("Guide", onGuide, icon = TvIcons.Guide, modifier = Modifier.focusRequester(first))
