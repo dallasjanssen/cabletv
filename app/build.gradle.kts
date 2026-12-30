@@ -14,7 +14,8 @@ android {
         targetSdk = 34
         // CI passes -PversionCode=<run number> so every release is newer than the last.
         versionCode = (project.findProperty("versionCode") as? String)?.toIntOrNull() ?: 1
-        versionName = "1.0"
+        // The build number is part of the name so F-Droid and Android settings show which build this is.
+        versionName = "1.0.$versionCode"
     }
 
     // Release signing reads its values from environment variables (or Gradle properties with the
