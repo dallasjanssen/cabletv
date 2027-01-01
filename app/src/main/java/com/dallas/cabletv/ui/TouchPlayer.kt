@@ -613,10 +613,12 @@ class VodTouchActions(
     val scrub: (Long) -> Unit,
     val seek: (Long) -> Unit,
     val tracks: () -> Unit,
-    val next: (() -> Unit)?
+    val next: (() -> Unit)?,
+    val speed: (() -> Unit)? = null,
+    val chapters: (() -> Unit)? = null
 )
 
-/** The controls for a movie or an episode. [skipSegment] is Skip intro or Skip credits while one plays. */
+/** The controls for a movie or an episode. [skipSegment] is a button such as Skip intro, while that part plays. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TouchVodControls(
@@ -659,6 +661,8 @@ fun TouchVodControls(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (skipSegment != null) PillButton(skipSegment.first, skipSegment.second, icon = TvIcons.Next)
                 PillButton("Audio and captions", actions.tracks, icon = TvIcons.Captions)
+                actions.speed?.let { PillButton("Speed", it) }
+                actions.chapters?.let { PillButton("Chapters", it, icon = TvIcons.List) }
                 actions.next?.let { PillButton("Next episode", it, icon = TvIcons.Next) }
             }
         }

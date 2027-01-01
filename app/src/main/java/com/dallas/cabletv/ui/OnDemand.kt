@@ -46,7 +46,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -61,7 +66,16 @@ import com.dallas.cabletv.data.HA_PLAYING
 import com.dallas.cabletv.data.HomeAssistantReporter
 import com.dallas.cabletv.data.JellyfinClient
 import com.dallas.cabletv.data.PlaybackSegment
+import com.dallas.cabletv.data.Chapter
+import com.dallas.cabletv.data.Convert
+import com.dallas.cabletv.data.DisplaySync
+import com.dallas.cabletv.data.PlayerOptionsStore
+import com.dallas.cabletv.data.SegmentAction
 import com.dallas.cabletv.data.SegmentKind
+import com.dallas.cabletv.data.TitlePlan
+import com.dallas.cabletv.data.TitleRequest
+import com.dallas.cabletv.data.TitleTrack
+import com.dallas.cabletv.data.deviceSupport
 import com.dallas.cabletv.data.SubtitleLook
 import com.dallas.cabletv.data.SubtitleStyle
 import com.dallas.cabletv.data.TrickplayPreviews
@@ -273,6 +287,11 @@ fun OnDemandScreen(
     val openDetail = detail
     when {
         nowPlaying != null -> {
+            // Here and not in the player, so the screen does not change rate and back between two episodes.
+            DisposableEffect(Unit) {
+                onDispose { DisplaySync.restore() }
+            }
+            val speed = remember { mutableFloatStateOf(1f) }
             val list = episodes.orEmpty()
             val at = list.indexOfFirst { it.id == nowPlaying.id && it.source == nowPlaying.source }
             // A fresh player for each title, so its saved place, its Jellyfin report and the
@@ -310,6 +329,7 @@ fun OnDemandScreen(
                         nextEpisode = next,
                         onPlayNext = { play(it, fromStart = true) },
                         onExit = exit,
+                        speed = speed,
                         cast = cast,
                         handoff = handoff
                     )
@@ -794,9 +814,11 @@ private fun EpisodeRow(ep: VodItem, resumed: Boolean, watched: Boolean, modifier
  * phone. OK pauses, left and right skip ten seconds, and Audio and captions picks language,
  * subtitles and picture size. Playback starts where it stopped last time, saves its place,
  * reports to Jellyfin, and plays the next episode by itself when that list is already loaded
- * and the viewer did not stop this one. One instance plays one title.
+ * and the viewer did not stop this one. One instance plays one title. Jellyfin says whether the
+ * file can play as it is, and converts it when it cannot or when the player fails on it.
  * On a phone the controls are the ones in TouchPlayer.kt, and one Back leaves.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VodPlayer(
     item: VodItem,
@@ -806,6 +828,8 @@ internal fun VodPlayer(
     nextEpisode: VodItem?,
     onPlayNext: (VodItem) -> Unit,
     onExit: () -> Unit,
+    /** The chosen speed, which carries on to the next episode. */
+    speed: MutableFloatState,
     cast: CastController? = null,
     handoff: CastHandoff? = null
 ) {
@@ -818,7 +842,23 @@ internal fun VodPlayer(
     // Counts the times the title is loaded, so Try again loads it again from the saved place.
     var attempt by remember { mutableIntStateOf(0) }
     var controls by remember { mutableStateOf(true) }
+    // True while a list is open beside the picture, and which one.
     var tracks by remember { mutableStateOf(false) }
+    var panel by remember { mutableStateOf(VodPanel.Tracks) }
+    fun open(which: VodPanel) {
+        panel = which
+        tracks = true
+    }
+    // How the title is being played, or null until that is known. A new request loads it again in place.
+    var plan by remember { mutableStateOf<TitlePlan?>(null) }
+    var request by remember { mutableStateOf(TitleRequest()) }
+    var loadedRequest by remember { mutableStateOf<TitleRequest?>(null) }
+    // A track picked from the server's list, to be selected once the player has it.
+    var pickedAudio by remember { mutableStateOf<Int?>(null) }
+    var pickedSubtitle by remember { mutableStateOf<Int?>(null) }
+    var actualSpeed by remember { mutableFloatStateOf(1f) }
+    var chapters by remember(item.id) { mutableStateOf<List<Chapter>>(emptyList()) }
+    var autoSkipped by remember(item.id) { mutableStateOf(emptySet<PlaybackSegment>()) }
     var picking by remember { mutableStateOf(false) }
     var playingNow by remember { mutableStateOf(true) }
     // Playing or paused as the viewer chose, which stays steady while the stream buffers.
@@ -869,7 +909,8 @@ internal fun VodPlayer(
             runCatching { c.trickplay(item.id) }.getOrNull() to runCatching { c.segments(item.id) }.getOrDefault(emptyList())
         }
         previews = info?.let { inf -> TrickplayPreviews(inf) { tile -> runCatching { c.trickplayTile(item.id, inf.width, tile) }.getOrNull() } }
-        segments = found
+        segments = found.filter { vodPrefs.segmentAction(it.kind) != SegmentAction.Ignore }
+        chapters = withContext(Dispatchers.IO) { runCatching { c.chapters(item.id) }.getOrDefault(emptyList()) }
     }
     LaunchedEffect(scrubTick) {
         if (scrubTick == 0) return@LaunchedEffect
@@ -894,10 +935,62 @@ internal fun VodPlayer(
         if (d > 0) store.saveResume(item.copy(runtimeMinutes = (d / 60_000L).toInt()), player.currentPosition, d)
     }
 
+    fun matchScreen() {
+        val activity = context as? ComponentActivity ?: return
+        val rate = plan?.frameRate ?: player.videoFormat?.frameRate ?: return
+        DisplaySync.applyTitle(activity, rate, PlayerOptionsStore(context).load())
+    }
+
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                failure = titleFailure(error.errorCode)
+                val why = titleFailure(error.errorCode)
+                val now = plan
+                when {
+                    jellyfin == null || now == null -> failure = why
+                    // The player could not read the file after all, so the server converts it.
+                    why == TitleFailure.FORMAT && !now.converting && request.convert == Convert.No ->
+                        request = request.copy(convert = Convert.Picture)
+                    // A subtitle that does not load stops the whole title, so try once without them.
+                    why != TitleFailure.OTHER && now.sideSubtitles.isNotEmpty() && !request.noSideSubtitles ->
+                        request = request.copy(noSideSubtitles = true)
+                    else -> failure = why
+                }
+            }
+
+            override fun onTracksChanged(now: Tracks) {
+                val p = plan ?: return
+                // Changing a language reports the old tracks once more, before the new request has loaded.
+                if (now.groups.isEmpty() || loadedRequest != request) return
+                // A track the player cannot decode is left out without an error: a picture with no
+                // sound, or sound with no picture. The server can convert that part.
+                if (jellyfin != null && !p.converting && request.convert == Convert.No) {
+                    val noPicture = !now.isTypeSupported(C.TRACK_TYPE_VIDEO, true)
+                    val noSound = p.audio.isNotEmpty() && !now.isTypeSupported(C.TRACK_TYPE_AUDIO, true)
+                    if (noPicture || noSound) {
+                        request = request.copy(convert = if (noPicture) Convert.Picture else Convert.Sound)
+                        return
+                    }
+                }
+                val audio = pickedAudio?.let { picked ->
+                    now.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(p.audio.indexOfFirst { it.index == picked })
+                }.takeIf { !p.converting }
+                // Merging the files together puts a prefix on the id this was given.
+                val subtitle = pickedSubtitle?.let { picked ->
+                    now.groups.firstOrNull { g -> g.type == C.TRACK_TYPE_TEXT && g.getTrackFormat(0).id?.endsWith(sideSubtitleId(picked)) == true }
+                }
+                pickedAudio = null
+                pickedSubtitle = null
+                val picks = listOfNotNull(audio, subtitle)
+                if (picks.isNotEmpty()) {
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .apply { picks.forEach { setOverrideForType(TrackSelectionOverride(it.mediaTrackGroup, 0)) } }
+                        .build()
+                }
+            }
+
+            override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                actualSpeed = playbackParameters.speed
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -911,6 +1004,7 @@ internal fun VodPlayer(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 loading = playbackState == Player.STATE_BUFFERING
                 ended = playbackState == Player.STATE_ENDED
+                if (playbackState == Player.STATE_READY) matchScreen()
                 if (playbackState == Player.STATE_ENDED) {
                     val next = latestNext
                     if (next != null && !viewerStopped.value) {
@@ -934,9 +1028,11 @@ internal fun VodPlayer(
             savePosition()
             // Only a title that got as far as loading has a place worth handing over.
             if (player.duration > 0) handoff?.positionMs = player.currentPosition
-            jellyfin?.let { c ->
+            // Before the plan is in, nothing is loaded, and reporting the start would lose the saved place.
+            val last = plan
+            if (last != null) jellyfin?.let { c ->
                 val at = player.currentPosition
-                Thread { runCatching { c.reportStopped(item.id, at) } }.start()
+                Thread { runCatching { c.reportStopped(item.id, at, last) } }.start()
             }
             player.removeListener(listener)
             player.release()
@@ -978,9 +1074,10 @@ internal fun VodPlayer(
                     nowPlaying.show(null)
                     pendingNext = null
                     savePosition()
-                    jellyfin?.let { c ->
+                    val now = plan
+                    if (now != null) jellyfin?.let { c ->
                         val at = player.currentPosition
-                        Thread { runCatching { c.reportProgress(item.id, at, true) } }.start()
+                        Thread { runCatching { c.reportProgress(item.id, at, true, now) } }.start()
                     }
                 }
                 Lifecycle.Event.ON_START -> {
@@ -995,15 +1092,40 @@ internal fun VodPlayer(
         onDispose { lifecycle?.removeObserver(observer) }
     }
 
-    LaunchedEffect(item.streamUrl, attempt) {
+    LaunchedEffect(item.streamUrl, attempt, request) {
         failure = null
-        val start = handoff?.take() ?: if (startOver) 0L else store.resumePosition(item)
+        loading = true
+        val wanted = request
+        val before = plan
+        // A changed request carries on from where playback is. Starting, or trying again, uses the saved place.
+        val inPlace = before != null && loadedRequest != wanted
+        val fresh = jellyfin?.let { c ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    c.planTitle(
+                        item, deviceSupport(context, PlayerOptionsStore(context).load()), wanted,
+                        TrackMemory.audioLanguage(context), TrackMemory.captions(context)
+                    )
+                }.getOrNull()
+            }
+        } ?: TitlePlan(url = item.streamUrl, converting = false, mediaSourceId = item.id)
+        val start = if (inPlace) player.currentPosition
+        else handoff?.take() ?: if (startOver) 0L else store.resumePosition(item)
+        val carryOn = !inPlace || player.playWhenReady
+        plan = fresh
+        loadedRequest = wanted
         val started = runCatching {
-            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().build()
-            player.setMediaItem(MediaItem.fromUri(item.streamUrl), start)
+            // A caption drawn into the picture is the only one to show, so the player adds none of its own.
+            val captionsOff = fresh.drawnSubtitle != null || TrackMemory.captions(context)?.isBlank() == true
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .clearOverrides()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, captionsOff)
+                .build()
+            player.setMediaItem(titleMediaItem(fresh, wanted, jellyfin, item.id), start)
+            player.setPlaybackSpeed(speed.floatValue)
             player.prepare()
             // A title that starts while the app is in the background waits, paused.
-            player.playWhenReady = lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
+            player.playWhenReady = carryOn && lifecycle?.currentState?.isAtLeast(Lifecycle.State.STARTED) != false
             controls = true
             lastKey = System.currentTimeMillis()
         }.isSuccess
@@ -1011,18 +1133,26 @@ internal fun VodPlayer(
             failure = TitleFailure.OTHER
             return@LaunchedEffect
         }
-        jellyfin?.let { c -> withContext(Dispatchers.IO) { runCatching { c.reportStart(item.id, start) } } }
+        jellyfin?.let { c ->
+            withContext(Dispatchers.IO) {
+                before?.takeIf { it.converting }?.playSession?.let { runCatching { c.stopEncoding(it) } }
+                runCatching { c.reportStart(item.id, start, fresh) }
+            }
+        }
     }
 
     // Every ten seconds: save the position here, and tell Jellyfin where playback is.
     LaunchedEffect(item.streamUrl) {
         while (true) {
             delay(10_000)
-            if (player.isPlaying) {
-                savePosition()
+            val now = plan ?: continue
+            val moving = player.isPlaying
+            if (moving) savePosition()
+            // The server drops a conversion it hears nothing about, so a paused one is reported too.
+            if (moving || (now.converting && visible && !failed)) {
                 jellyfin?.let { c ->
                     val at = player.currentPosition
-                    withContext(Dispatchers.IO) { runCatching { c.reportProgress(item.id, at, false) } }
+                    withContext(Dispatchers.IO) { runCatching { c.reportProgress(item.id, at, !moving, now) } }
                 }
             }
         }
@@ -1046,7 +1176,11 @@ internal fun VodPlayer(
 
     // The controls hide after five seconds without a key, unless paused.
     // A skip button is up while the intro or credits play, so the controls stay until it is gone.
-    val segmentNow = if (pendingNext == null) activeSegment(segments, position) else null
+    // The other parts can run for minutes, so there they hide as usual and any key brings the button back.
+    val inSegment = if (pendingNext == null) activeSegment(segments, position) else null
+    // One to skip by itself goes once. Going back into it plays it, with the button to skip again.
+    val autoSkip = inSegment != null && inSegment !in autoSkipped && vodPrefs.segmentAction(inSegment.kind) == SegmentAction.Skip
+    val segmentNow = inSegment.takeIf { !autoSkip }
     val segmentKey = segmentNow?.let { it.kind to it.startMs }
     LaunchedEffect(segmentKey) {
         // On a phone the skip button shows by itself, so the controls need not cover the picture.
@@ -1056,9 +1190,10 @@ internal fun VodPlayer(
         }
     }
     // On a phone they also stay while the title loads, so the screen is never empty.
+    val holdControls = segmentNow?.kind == SegmentKind.Intro || segmentNow?.kind == SegmentKind.Outro
     LaunchedEffect(controls, lastKey, playingNow, tracks, segmentKey, touch && loading) {
-        if (controls && playingNow && !tracks && (if (touch) !loading else segmentKey == null)) {
-            delay(5000)
+        if (controls && playingNow && !tracks && (if (touch) !loading else !holdControls)) {
+            delay(if (segmentKey != null) 8000 else 5000)
             controls = false
         }
     }
@@ -1108,6 +1243,14 @@ internal fun VodPlayer(
         player.seekTo(target)
         position = target
         lastKey = System.currentTimeMillis()
+    }
+
+    // Waits for the length, because until then the title is not at its starting place yet.
+    LaunchedEffect(inSegment, autoSkip, duration > 0L) {
+        if (inSegment != null && autoSkip && duration > 0L) {
+            autoSkipped = autoSkipped + inSegment
+            skipSegment(inSegment)
+        }
     }
 
     fun resume() {
@@ -1227,7 +1370,7 @@ internal fun VodPlayer(
         )
 
         if (turn != null && failure == null && pendingNext == null && !tracks) {
-            val skipNow = segmentNow?.let { seg -> (if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits") to { skipSegment(seg) } }
+            val skipNow = segmentNow?.let { seg -> seg.kind.skipLabel to { skipSegment(seg) } }
             if (controls) {
                 val episode = item.type == "Episode"
                 TouchVodControls(
@@ -1249,8 +1392,10 @@ internal fun VodPlayer(
                             scrubTarget = it
                         },
                         seek = { if (duration > 0L) seekToFraction(it.toFloat() / duration) },
-                        tracks = { tracks = true },
-                        next = nextEpisode?.let { next -> { onPlayNext(next) } }
+                        tracks = { open(VodPanel.Tracks) },
+                        next = nextEpisode?.let { next -> { onPlayNext(next) } },
+                        speed = { open(VodPanel.Speed) },
+                        chapters = if (chapters.isEmpty()) null else ({ open(VodPanel.Chapters) })
                     ),
                     onCast = cast?.let { { picking = true } }
                 )
@@ -1311,17 +1456,19 @@ internal fun VodPlayer(
                     Text(if (duration > 0) formatPosition(duration) else "", style = TvType.Caption, color = Tv.Ink2)
                 }
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     segmentNow?.let { seg ->
                         PillButton(
-                            if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits",
+                            seg.kind.skipLabel,
                             { skipSegment(seg) },
                             icon = TvIcons.Next,
                             modifier = Modifier.focusRequester(skipFocus)
                         )
                     }
                     PillButton(if (playingNow) "Pause" else "Play", { togglePause() }, icon = if (playingNow) TvIcons.Pause else TvIcons.Play)
-                    PillButton("Audio and captions", { tracks = true }, icon = TvIcons.Captions)
+                    PillButton("Audio and captions", { open(VodPanel.Tracks) }, icon = TvIcons.Captions)
+                    PillButton(if (speed.floatValue == 1f) "Speed" else "Speed ${speedLabel(speed.floatValue)}", { open(VodPanel.Speed) })
+                    if (chapters.isNotEmpty()) PillButton("Chapters", { open(VodPanel.Chapters) }, icon = TvIcons.List)
                     if (nextEpisode != null) {
                         PillButton("Next episode", { onPlayNext(nextEpisode) }, icon = TvIcons.Next)
                     }
@@ -1333,13 +1480,63 @@ internal fun VodPlayer(
             // A tap beside the panel closes it.
             Box(Modifier.fillMaxSize().background(Color(0x73000000)).pictureGestures(onTap = { tracks = false }))
         }
-        if (tracks) {
+        if (tracks && panel == VodPanel.Speed) {
+            SpeedPanel(
+                speed = speed.floatValue,
+                stuck = actualSpeed != speed.floatValue,
+                onPick = {
+                    speed.floatValue = it
+                    player.setPlaybackSpeed(it)
+                },
+                onClose = { tracks = false },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+        if (tracks && panel == VodPanel.Chapters) {
+            ChapterPanel(
+                chapters = chapters,
+                positionMs = position,
+                onPick = {
+                    player.seekTo(it.startMs)
+                    position = it.startMs
+                    lastKey = System.currentTimeMillis()
+                    tracks = false
+                },
+                onClose = { tracks = false },
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+        if (tracks && panel == VodPanel.Tracks) {
             TrackPanel(
                 player = player,
                 resizeMode = resizeMode,
                 onResize = { resizeMode = it },
                 onAudioLanguage = { TrackMemory.saveAudio(context, player, it) },
-                onCaptions = { enabled, language -> TrackMemory.saveCaptions(context, player, enabled, language) },
+                onCaptions = { enabled, language ->
+                    TrackMemory.saveCaptions(context, player, enabled, language)
+                    // One drawn into the picture goes away only by loading the title without it.
+                    if (plan?.drawnSubtitle != null) request = request.copy(caption = null, captionPicked = true)
+                },
+                server = plan?.takeIf { jellyfin != null }?.let { p ->
+                    ServerTracks(
+                        converting = p.converting,
+                        audio = p.serverAudio,
+                        audioIndex = p.audioIndex.takeIf { p.converting },
+                        // The one fetched on its own is in the player's list already.
+                        subtitles = p.serverSubtitles.filter { it.index != p.fetchedSubtitle },
+                        drawnSubtitle = p.drawnSubtitle,
+                        onAudio = { track: TitleTrack ->
+                            TrackMemory.saveAudio(context, player, track.language)
+                            pickedAudio = track.index
+                            request = request.copy(audio = track.index)
+                        },
+                        onSubtitle = { track: TitleTrack ->
+                            TrackMemory.saveCaptions(context, player, true, track.language)
+                            pickedSubtitle = track.index
+                            request = request.copy(caption = track.index, captionPicked = true, noSideSubtitles = false)
+                        }
+                    )
+                },
                 onClose = { tracks = false },
                 subtitleStyle = subtitleStyle,
                 onSubtitleStyle = {
@@ -1400,7 +1597,7 @@ internal fun VodPlayer(
                         Spacer(Modifier.height(16.dp))
                         PillButton(
                             "Try again",
-                            { failure = null; attempt++ },
+                            { failure = null; attempt++; request = request.copy(noSideSubtitles = false) },
                             icon = TvIcons.Replay,
                             modifier = Modifier.focusRequester(retry)
                         )
@@ -1485,6 +1682,30 @@ private fun BoxScope.ScrubBubble(preview: ScrubPreview, barWidth: Dp) {
         Spacer(Modifier.height(4.dp))
         Text(preview.label, style = TvType.Caption, color = Tv.Ink2)
     }
+}
+
+private fun sideSubtitleId(index: Int) = "side-$index"
+
+/** What the player loads for a [plan], with the subtitles that are kept outside the video. */
+private fun titleMediaItem(plan: TitlePlan, request: TitleRequest, jellyfin: JellyfinClient?, itemId: String): MediaItem {
+    val side = if (jellyfin == null || request.noSideSubtitles) emptyList() else plan.sideSubtitles.map { track ->
+        MediaItem.SubtitleConfiguration.Builder(
+            android.net.Uri.parse(jellyfin.subtitleUrl(itemId, plan.mediaSourceId, track.index))
+        )
+            .setId(sideSubtitleId(track.index))
+            .setMimeType(MimeTypes.TEXT_VTT)
+            .setLanguage(track.language)
+            .setLabel(track.label)
+            .setSelectionFlags(
+                (if (track.isDefault) C.SELECTION_FLAG_DEFAULT else 0) or (if (track.isForced) C.SELECTION_FLAG_FORCED else 0)
+            )
+            .build()
+    }
+    return MediaItem.Builder()
+        .setUri(plan.url)
+        .apply { if (plan.converting) setMimeType(MimeTypes.APPLICATION_M3U8) }
+        .setSubtitleConfigurations(side)
+        .build()
 }
 
 /**

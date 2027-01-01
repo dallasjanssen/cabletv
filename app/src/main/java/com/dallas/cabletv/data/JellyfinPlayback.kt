@@ -72,29 +72,33 @@ fun parseTrickplay(item: JSONObject, mediaSourceId: String, preferWidth: Int = 3
 /** A part of the title the viewer can skip over. Times are milliseconds from the start. */
 data class PlaybackSegment(val kind: SegmentKind, val startMs: Long, val endMs: Long)
 
-enum class SegmentKind { Intro, Outro }
+/** The names are the ones Jellyfin uses, and [number] is how some versions send them instead. */
+enum class SegmentKind(val number: Int, val label: String, val skipLabel: String) {
+    Intro(5, "Intros", "Skip intro"),
+    Outro(4, "Credits", "Skip credits"),
+    Recap(3, "Recaps", "Skip recap"),
+    Preview(2, "Previews", "Skip preview"),
+    Commercial(1, "Commercials", "Skip commercials")
+}
 
-/**
- * Intro and outro markers from Jellyfin's media segments. Jellyfin sends types as names ("Intro") or
- * as numbers (5 for Intro, 4 for Outro), so both are read. Anything else is dropped.
- */
+/** What to do when playback reaches a part that can be skipped. */
+enum class SegmentAction(val label: String) {
+    Ask("Show a button"),
+    Skip("Skip automatically"),
+    Ignore("Do nothing");
+
+    fun next(): SegmentAction = entries[(ordinal + 1) % entries.size]
+}
+
+/** Reads Jellyfin's media segments. A type this app does not know is dropped. */
 fun parseSegments(json: JSONObject): List<PlaybackSegment> {
     val items: JSONArray = json.optJSONArray("Items") ?: return emptyList()
     val out = mutableListOf<PlaybackSegment>()
     for (i in 0 until items.length()) {
         val o = items.optJSONObject(i) ?: continue
-        val kind = when (val raw = o.opt("Type")) {
-            is Number -> when (raw.toInt()) {
-                5 -> SegmentKind.Intro
-                4 -> SegmentKind.Outro
-                else -> null
-            }
-            is String -> when (raw.lowercase()) {
-                "intro" -> SegmentKind.Intro
-                "outro" -> SegmentKind.Outro
-                else -> null
-            }
-            else -> null
+        val raw = o.opt("Type")
+        val kind = SegmentKind.entries.firstOrNull {
+            if (raw is Number) raw.toInt() == it.number else it.name.equals(raw as? String, ignoreCase = true)
         } ?: continue
         val start = o.optLong("StartTicks", -1L) / 10_000L
         val end = o.optLong("EndTicks", -1L) / 10_000L

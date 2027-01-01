@@ -15,6 +15,7 @@ import com.dallas.cabletv.data.CHANNEL_LINK_SCHEME
 import com.dallas.cabletv.data.CrashLog
 import com.dallas.cabletv.data.EpgCache
 import com.dallas.cabletv.data.DebugLog
+import com.dallas.cabletv.data.JellyfinDevice
 import com.dallas.cabletv.data.PlayerOptionsStore
 import com.dallas.cabletv.data.SettingsStore
 import com.dallas.cabletv.data.companion.isTelevision
@@ -49,6 +50,7 @@ class MainActivity : ComponentActivity() {
         CrashLog.recordExitReasons(this)
         EpgCache.open(this)
         DebugLog.install(this)
+        JellyfinDevice.install(this)
         // Rebuilding the screen, for example after a restore, does not play the opening link again.
         if (savedInstanceState == null) link = channelLink(intent)
         val phone = !isTelevision(this)

@@ -19,6 +19,19 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.ui.AspectRatioFrameLayout
 import com.dallas.cabletv.data.SubtitleStyle
+import com.dallas.cabletv.data.TitleTrack
+
+/** The tracks of a Jellyfin title that the player does not have, for [TrackPanel]. */
+class ServerTracks(
+    val converting: Boolean,
+    val audio: List<TitleTrack>,
+    val audioIndex: Int?,
+    val subtitles: List<TitleTrack>,
+    /** The subtitle that is part of the picture, which the player cannot see. */
+    val drawnSubtitle: Int?,
+    val onAudio: (TitleTrack) -> Unit,
+    val onSubtitle: (TitleTrack) -> Unit
+)
 
 /** One choice in the audio and captions panel. */
 private class TrackChoice(val group: Tracks.Group, val index: Int, val label: String, val selected: Boolean)
@@ -59,7 +72,9 @@ fun TrackPanel(
     onCaptions: (enabled: Boolean, language: String?) -> Unit = { _, _ -> },
     /** Subtitle size and background. Only movies and shows offer these, so live TV passes null and sees no rows. */
     subtitleStyle: SubtitleStyle? = null,
-    onSubtitleStyle: ((SubtitleStyle) -> Unit)? = null
+    onSubtitleStyle: ((SubtitleStyle) -> Unit)? = null,
+    /** Tracks that Jellyfin has to convert or fetch. Choosing one loads the title again at the same place. */
+    server: ServerTracks? = null
 ) {
     BackHandler { onClose() }
     var tick by remember { mutableIntStateOf(0) }
@@ -71,10 +86,12 @@ fun TrackPanel(
         player.addListener(listener)
         onDispose { player.removeListener(listener) }
     }
-    val audio = remember(tick) { choicesOf(player, C.TRACK_TYPE_AUDIO) }
+    // A converted stream carries one audio track, so the server's list stands in for the player's.
+    val audio = remember(tick, server) { if (server?.converting == true) emptyList() else choicesOf(player, C.TRACK_TYPE_AUDIO) }
+    val serverAudio = server?.audio.orEmpty()
     val captions = remember(tick) { choicesOf(player, C.TRACK_TYPE_TEXT) }
     val textDisabled = player.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)
-    val captionsOff = textDisabled || captions.none { it.selected }
+    val captionsOff = (textDisabled || captions.none { it.selected }) && server?.drawnSubtitle == null
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         withFrameNanos { }
@@ -101,11 +118,18 @@ fun TrackPanel(
     SidePanel("Audio and captions", modifier.width(340.dp).then(if (touch) Modifier.keepTaps() else Modifier)) {
         LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 12.dp)) {
             item { SectionLabel("Audio", Modifier.padding(start = 12.dp, top = 4.dp, bottom = 6.dp)) }
-            if (audio.size <= 1) {
+            if (audio.size <= 1 && serverAudio.isEmpty()) {
                 item { ChoiceRow(audio.firstOrNull()?.label ?: "Default", selected = true, modifier = Modifier.focusRequester(first)) {} }
             } else {
                 audio.forEachIndexed { i, c ->
                     item { ChoiceRow(c.label, c.selected, if (i == 0) Modifier.focusRequester(first) else Modifier) { pick(C.TRACK_TYPE_AUDIO, c) } }
+                }
+                serverAudio.forEachIndexed { i, t ->
+                    item {
+                        ChoiceRow(t.label, t.index == server?.audioIndex, if (i == 0 && audio.isEmpty()) Modifier.focusRequester(first) else Modifier) {
+                            server?.onAudio?.invoke(t)
+                        }
+                    }
                 }
             }
             item { SectionLabel("Captions", Modifier.padding(start = 12.dp, top = 14.dp, bottom = 6.dp)) }
@@ -116,7 +140,10 @@ fun TrackPanel(
                 }
             }
             captions.forEach { c -> item { ChoiceRow(c.label, c.selected && !captionsOff) { pick(C.TRACK_TYPE_TEXT, c) } } }
-            if (captions.isEmpty()) {
+            server?.subtitles.orEmpty().forEach { t ->
+                item { ChoiceRow(t.label, t.index == server?.drawnSubtitle) { server?.onSubtitle?.invoke(t) } }
+            }
+            if (captions.isEmpty() && server?.subtitles.isNullOrEmpty()) {
                 item { Text("This stream has no captions.", style = TvType.Small, color = Tv.Ink3, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) }
             }
             if (subtitleStyle != null && onSubtitleStyle != null) {

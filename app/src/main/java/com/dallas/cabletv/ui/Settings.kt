@@ -54,6 +54,8 @@ import com.dallas.cabletv.data.isWebhookUrl
 import com.dallas.cabletv.data.normalizeWebhookUrl
 import com.dallas.cabletv.data.tvDeviceName
 import com.dallas.cabletv.data.JellyfinClient
+import com.dallas.cabletv.data.SegmentKind
+import com.dallas.cabletv.data.VodPrefs
 import com.dallas.cabletv.data.epgAddresses
 import com.dallas.cabletv.data.LiveChannel
 import com.dallas.cabletv.data.PHONE_BACKUP_JSON_FIELD
@@ -885,6 +887,18 @@ private fun LibraryPane(
         ) {
             val at = NEXT_UP_CHOICES.indexOf(nextUpDays)
             onNextUpDays(NEXT_UP_CHOICES[(if (at < 0) 0 else at + 1) % NEXT_UP_CHOICES.size])
+        }
+        Spacer(Modifier.height(18.dp))
+        SectionLabel("Skipping")
+        SettingsNote("For titles where your Jellyfin server has marked these parts. Applies to everyone on this ${if (LocalTouch.current) "phone" else "TV"}.")
+        val context = LocalContext.current
+        val vodPrefs = remember { VodPrefs(context) }
+        SegmentKind.entries.forEach { kind ->
+            var action by remember { mutableStateOf(vodPrefs.segmentAction(kind)) }
+            CycleRow(kind.label, action.label) {
+                action = action.next()
+                vodPrefs.saveSegmentAction(kind, action)
+            }
         }
     }
 }

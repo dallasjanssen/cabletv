@@ -140,7 +140,8 @@ private class LiveMediaSourceFactory(
         val config = mediaItem.localConfiguration
         val isHls = config != null &&
             Util.inferContentTypeForUriAndMimeType(config.uri, config.mimeType) == C.CONTENT_TYPE_HLS
-        return if (isHls) hls.createMediaSource(mediaItem) else fallback.createMediaSource(mediaItem)
+        // Only the fallback adds subtitles kept in files of their own, which a converted Jellyfin title can have.
+        return if (isHls && config?.subtitleConfigurations.isNullOrEmpty()) hls.createMediaSource(mediaItem) else fallback.createMediaSource(mediaItem)
     }
 }
 
@@ -289,6 +290,14 @@ object TrackMemory {
             applyCaptionChoice(captions)
         }.build()
     }
+
+    /** The saved audio language, or null when none was chosen. */
+    fun audioLanguage(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(AUDIO, null)
+
+    /** The saved caption choice in its stored form, or null when none was made. */
+    fun captions(context: Context): String? =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(CAPTIONS, null)
 
     /** Remembers an audio language and asks the player to prefer it from the next item on. */
     fun saveAudio(context: Context, player: Player, language: String?) {
