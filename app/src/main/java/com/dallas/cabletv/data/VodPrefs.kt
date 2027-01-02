@@ -48,9 +48,19 @@ class VodPrefs(context: Context) {
             .apply()
     }
 
+    fun segmentAction(kind: SegmentKind): SegmentAction {
+        val saved = prefs.getString(K_SEGMENT + kind.name, null)
+        return SegmentAction.entries.firstOrNull { it.name == saved } ?: SegmentAction.Ask
+    }
+
+    fun saveSegmentAction(kind: SegmentKind, action: SegmentAction) {
+        prefs.edit().putString(K_SEGMENT + kind.name, action.name).apply()
+    }
+
     private companion object {
         const val PREFS = "vod_prefs"
         const val K_SUBTITLE_SIZE = "subtitle_size"
         const val K_SUBTITLE_LOOK = "subtitle_look"
+        const val K_SEGMENT = "segment_"
     }
 }

@@ -352,8 +352,8 @@ internal fun PicturePane() {
             editor.update { it.copy(softwareAudioDecoder = !it.softwareAudioDecoder) }
         }
         ToggleNote(
-            "Audio passthrough",
-            "Sends sound to a receiver or soundbar untouched. Needs a receiver that supports it.",
+            "Audio offload",
+            "Lets the $tv chip play some sound formats by itself, which can save power. Dolby and DTS already go to a receiver that supports them without this.",
             options.audioPassthrough
         ) {
             editor.update { it.copy(audioPassthrough = !it.audioPassthrough) }
@@ -381,7 +381,7 @@ internal fun PicturePane() {
         }
         ToggleNote(
             "Only 50 and 60 fps",
-            "With auto frame rate on, only change the screen for 50 and 60 fps video, which is usually sports and live shows.",
+            "For live TV with auto frame rate on: only change the screen for 50 and 60 fps video, which is usually sports and live shows. Movies and shows always match.",
             options.afrFilmRatesOnly
         ) {
             editor.update { it.copy(afrFilmRatesOnly = !it.afrFilmRatesOnly) }

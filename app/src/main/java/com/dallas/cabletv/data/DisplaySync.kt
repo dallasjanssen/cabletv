@@ -58,6 +58,26 @@ object DisplaySync {
         }
     }
 
+    /**
+     * Matches the screen to a movie or show when auto frame rate is on. Every frame rate counts
+     * here, because the setting that holds back anything but 50 and 60 fps is for live TV.
+     */
+    fun applyTitle(activity: Activity, frameRate: Float, options: PlayerOptions) {
+        if (!options.autoFrameRate) return
+        runCatching {
+            val display = activity.currentDisplay() ?: return
+            val current = display.mode?.toSpec() ?: return
+            val chosen = titleDisplayMode(display.supportedModes.map { it.toSpec() }, current, frameRate) ?: return
+            writeMode(activity, chosen.id)
+            changedActivity = WeakReference(activity)
+        }
+    }
+
+    /** Lets the system choose again, such as when a movie ends. */
+    fun restore() {
+        runCatching { restoreDefault() }
+    }
+
     private fun restoreDefault() {
         val activity = changedActivity?.get()
         if (activity == null) {
@@ -105,6 +125,33 @@ internal fun chooseDisplayMode(
             .thenBy { if (it.id == current.id) 0 else 1 }
             .thenBy { it.id }
     )
+}
+
+/** How far a refresh rate may be from a multiple of the frame rate. 23.976 and 24 are 0.1% apart. */
+private const val RATE_TOLERANCE = 0.002f
+
+/**
+ * The mode that shows each frame for the same time: a refresh rate that is the frame rate, or a
+ * whole multiple of it, at the current size. Of equally close ones the fastest wins, which keeps
+ * the controls smooth. Null when no mode fits, since 24 fps on 50 Hz is no better than on 60.
+ */
+internal fun titleDisplayMode(modes: List<DisplayModeSpec>, current: DisplayModeSpec, frameRate: Float): DisplayModeSpec? {
+    if (!frameRate.isFinite() || frameRate <= 0f) return null
+    return modes
+        .filter { it.width == current.width && it.height == current.height }
+        .mapNotNull { mode ->
+            val times = Math.round(mode.refreshRate / frameRate)
+            if (times < 1) return@mapNotNull null
+            val off = abs(mode.refreshRate / (times * frameRate) - 1f)
+            // Steps, so rounding in the reported rates does not decide between two exact matches.
+            if (off > RATE_TOLERANCE) null else mode to Math.round(off / 0.0005f)
+        }
+        .minWithOrNull(
+            compareBy<Pair<DisplayModeSpec, Int>> { it.second }
+                .thenByDescending { it.first.refreshRate }
+                .thenBy { if (it.first.id == current.id) 0 else 1 }
+        )
+        ?.first
 }
 
 private fun writeMode(activity: Activity, modeId: Int) {

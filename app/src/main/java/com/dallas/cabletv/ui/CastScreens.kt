@@ -16,12 +16,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import com.dallas.cabletv.data.CastStreams
 import com.dallas.cabletv.data.JellyfinClient
 import com.dallas.cabletv.data.PlaybackSegment
-import com.dallas.cabletv.data.SegmentKind
+import com.dallas.cabletv.data.SegmentAction
 import com.dallas.cabletv.data.UserStateStore
 import com.dallas.cabletv.data.VodItem
+import com.dallas.cabletv.data.VodPrefs
 import com.dallas.cabletv.data.activeSegment
 import com.dallas.cabletv.data.cleanDisplayName
 import java.util.UUID
@@ -162,6 +164,10 @@ internal fun CastVodScreen(
     var audio by remember { mutableStateOf<Int?>(null) }
     var subtitle by remember { mutableStateOf<Int?>(null) }
     var segments by remember { mutableStateOf<List<PlaybackSegment>>(emptyList()) }
+    val context = LocalContext.current
+    val vodPrefs = remember { VodPrefs(context) }
+    val toSkip = remember(segments) { segments.filter { vodPrefs.segmentAction(it.kind) == SegmentAction.Skip } }
+    var skipped by remember { mutableStateOf(emptySet<PlaybackSegment>()) }
     val title = cleanDisplayName(item.seriesName ?: item.name)
     val detail = castDetail(item)
 
@@ -183,6 +189,7 @@ internal fun CastVodScreen(
         }
         ready = true
         segments = withContext(Dispatchers.IO) { runCatching { c.segments(item.id) }.getOrDefault(emptyList()) }
+            .filter { vodPrefs.segmentAction(it.kind) != SegmentAction.Ignore }
     }
 
     // Loads the title, and loads it again from the same place when the sound or a drawn-in subtitle changes.
@@ -301,10 +308,19 @@ internal fun CastVodScreen(
         position = target
     }
 
+    val due = activeSegment(segments, position)?.takeIf { it in toSkip && it !in skipped && sent && duration > 0L }
+    LaunchedEffect(due) {
+        if (due != null) {
+            skipped = skipped + due
+            seek(due.endMs)
+        }
+    }
+
     BackHandler { if (panel != CastPanel.None) panel = CastPanel.None else leave() }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
-        val segment = activeSegment(segments, position)
+        // One to skip by itself has no button until it was skipped once and played again.
+        val segment = activeSegment(segments, position)?.takeIf { it !in toSkip || it in skipped }
         TouchVodControls(
             title = title,
             subtitle = cast.error?.let { "$it. Stop casting to watch here." }
@@ -316,7 +332,7 @@ internal fun CastVodScreen(
             image = null,
             turn = turn,
             skipSegment = segment?.let { seg ->
-                (if (seg.kind == SegmentKind.Intro) "Skip intro" else "Skip credits") to { seek(seg.endMs) }
+                seg.kind.skipLabel to { seek(seg.endMs) }
             },
             actions = VodTouchActions(
                 back = { leave() },

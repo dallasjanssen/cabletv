@@ -23,7 +23,11 @@ import java.io.FileNotFoundException
  */
 class FavoritesProvider : ContentProvider() {
 
-    override fun onCreate(): Boolean = true
+    override fun onCreate(): Boolean {
+        // Lounge can wake the app through here without opening it, and this talks to Jellyfin too.
+        context?.let { JellyfinDevice.install(it) }
+        return true
+    }
 
     private fun checkCaller() {
         val context = context ?: throw SecurityException("No context")

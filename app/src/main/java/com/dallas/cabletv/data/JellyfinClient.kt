@@ -18,7 +18,7 @@ internal fun normalizeJellyfinServer(server: String): String {
 /**
  * Jellyfin client: sign in, browse and search the library, build playback URLs, and
  * report playback progress so the server keeps watched status and resume points in step.
- * Playback uses direct streams, so the TV needs to support the file's codecs.
+ * Playback sends the file as it is when the device can play it, and has the server convert it when not.
  */
 class JellyfinClient(server: String, private val token: String, private val userId: String) {
 
@@ -33,9 +33,6 @@ class JellyfinClient(server: String, private val token: String, private val user
 
         private const val EXPIRED = "Jellyfin sign-in has expired. Sign in again in Settings."
 
-        private const val CLIENT_AUTH =
-            "MediaBrowser Client=\"CableTV\", Device=\"Android\", DeviceId=\"cabletv-android\", Version=\"1.0\""
-
         /** Returns Pair(accessToken, userId). */
         fun login(server: String, username: String, password: String): Pair<String, String> {
             val body = JSONObject()
@@ -46,7 +43,7 @@ class JellyfinClient(server: String, private val token: String, private val user
 
             val req = Request.Builder()
                 .url("${normalizeJellyfinServer(server)}/Users/AuthenticateByName")
-                .header("Authorization", CLIENT_AUTH)
+                .header("Authorization", JellyfinDevice.auth)
                 .post(body)
                 .build()
 
@@ -59,7 +56,7 @@ class JellyfinClient(server: String, private val token: String, private val user
         }
     }
 
-    private fun authHeader(): String = "$CLIENT_AUTH, Token=\"$token\""
+    private fun authHeader(): String = "${JellyfinDevice.auth}, Token=\"$token\""
 
     private fun getJson(path: String): JSONObject {
         val req = Request.Builder()
@@ -74,6 +71,10 @@ class JellyfinClient(server: String, private val token: String, private val user
     }
 
     private fun postJson(path: String, body: JSONObject) {
+        post(path, body) { }
+    }
+
+    private fun <T> post(path: String, body: JSONObject, read: (String) -> T): T {
         val req = Request.Builder()
             .url("$base$path")
             .header("Authorization", authHeader())
@@ -82,6 +83,7 @@ class JellyfinClient(server: String, private val token: String, private val user
         http.newCall(req).execute().use { resp ->
             if (resp.code == 401) error(EXPIRED)
             if (!resp.isSuccessful) error("Jellyfin returned HTTP ${resp.code}")
+            return read(resp.body?.string().orEmpty())
         }
     }
 
@@ -185,25 +187,71 @@ class JellyfinClient(server: String, private val token: String, private val user
         "$base/Videos/$itemId/$mediaSourceId/Subtitles/$index/0/Stream.vtt?api_key=$token"
 
     /** Ends the server's conversion for a cast that stopped. */
-    fun stopCastEncoding(playSession: String) {
+    fun stopCastEncoding(playSession: String) = stopEncoding(JELLYFIN_CAST_DEVICE, playSession)
+
+    /** Ends the server's conversion for a title this device was playing. */
+    fun stopEncoding(playSession: String) = stopEncoding(JellyfinDevice.id, playSession)
+
+    private fun stopEncoding(device: String, playSession: String) {
         val req = Request.Builder()
-            .url("$base/Videos/ActiveEncodings?deviceId=$JELLYFIN_CAST_DEVICE&playSessionId=$playSession")
+            .url("$base/Videos/ActiveEncodings?deviceId=$device&playSessionId=$playSession")
             .header("Authorization", authHeader())
             .delete()
             .build()
         http.newCall(req).execute().close()
     }
 
+    /**
+     * Asks the server how to play a title on a device with this [support]. The saved [audioLanguage]
+     * and [captions] choices are followed when the server has to convert, because then only the
+     * tracks asked for are in the stream. Throws when the server cannot answer.
+     */
+    fun planTitle(
+        item: VodItem,
+        support: DeviceSupport,
+        request: TitleRequest,
+        audioLanguage: String?,
+        captions: String?
+    ): TitlePlan {
+        val profile = deviceProfile(support)
+        fun ask(audio: Int?, draw: Int?): TitlePlan? = parseTitlePlan(
+            post("/Items/${item.id}/PlaybackInfo", playbackInfoBody(userId, item.id, profile, audio, draw, request.convert)) { JSONObject(it) },
+            base, item.id, item.streamUrl, support.audio, draw
+        )
+
+        var audio = request.audio
+        var plan = ask(audio, null) ?: error("Jellyfin has no file for this title.")
+        if (audio == null) {
+            audio = audioToAskFor(plan, audioLanguage)
+            if (audio != null) plan = ask(audio, null) ?: plan
+        }
+        val caption = when {
+            request.captionPicked -> plan.subtitles.firstOrNull { it.index == request.caption }
+            plan.converting -> captionToBring(plan, captions)
+            else -> null
+        } ?: return plan
+        if (!caption.isText) return ask(audio, caption.index) ?: plan
+        return if (plan.converting) plan.copy(fetchedSubtitle = caption.index) else plan
+    }
+
+    /** The named points in a title. Empty when it has none. */
+    fun chapters(itemId: String): List<Chapter> =
+        parseChapters(getJson("/Users/$userId/Items/$itemId?Fields=Chapters"))
+
     /** Tells the server playback started. Positions are in milliseconds, converted to Jellyfin ticks. */
-    fun reportStart(itemId: String, positionMs: Long) = report("/Sessions/Playing", itemId, positionMs, false)
+    fun reportStart(itemId: String, positionMs: Long, plan: TitlePlan? = null) =
+        report("/Sessions/Playing", itemId, positionMs, false, plan)
 
     /** Tells the server where playback is. Called every few seconds while watching. */
-    fun reportProgress(itemId: String, positionMs: Long, paused: Boolean) =
-        report("/Sessions/Playing/Progress", itemId, positionMs, paused)
+    fun reportProgress(itemId: String, positionMs: Long, paused: Boolean, plan: TitlePlan? = null) =
+        report("/Sessions/Playing/Progress", itemId, positionMs, paused, plan)
 
-    /** Tells the server playback stopped. The server uses the last position to set watched status. */
-    fun reportStopped(itemId: String, positionMs: Long) =
-        report("/Sessions/Playing/Stopped", itemId, positionMs, false)
+    /**
+     * Tells the server playback stopped. The server uses the last position to set watched status,
+     * and ends the conversion when [plan] had one.
+     */
+    fun reportStopped(itemId: String, positionMs: Long, plan: TitlePlan? = null) =
+        report("/Sessions/Playing/Stopped", itemId, positionMs, false, plan)
 
     /**
      * Next Up: the next unwatched episode of each show, most recently watched first. Shows last
@@ -237,9 +285,9 @@ class JellyfinClient(server: String, private val token: String, private val user
         }
     }
 
-    /** Intro and outro markers for one title. Empty when the server has none, or is older than 10.10. */
+    /** The parts of one title that can be skipped. Empty when the server has none, or is older than 10.10. */
     fun segments(itemId: String): List<PlaybackSegment> =
-        parseSegments(getJson("/MediaSegments/$itemId?includeSegmentTypes=Intro&includeSegmentTypes=Outro"))
+        parseSegments(getJson("/MediaSegments/$itemId?" + SegmentKind.entries.joinToString("&") { "includeSegmentTypes=${it.name}" }))
 
     /** Marks a title watched or unwatched for this user, as the Jellyfin apps do. Unwatched also clears its place. */
     fun setPlayed(itemId: String, played: Boolean) {
@@ -252,14 +300,15 @@ class JellyfinClient(server: String, private val token: String, private val user
         }
     }
 
-    private fun report(path: String, itemId: String, positionMs: Long, paused: Boolean) {
+    private fun report(path: String, itemId: String, positionMs: Long, paused: Boolean, plan: TitlePlan?) {
         val body = JSONObject()
             .put("ItemId", itemId)
-            .put("MediaSourceId", itemId)
+            .put("MediaSourceId", plan?.mediaSourceId ?: itemId)
             .put("PositionTicks", positionMs * 10_000L)
             .put("IsPaused", paused)
             .put("CanSeek", true)
-            .put("PlayMethod", "DirectStream")
+            .put("PlayMethod", if (plan == null) "DirectStream" else if (plan.converting) "Transcode" else "DirectPlay")
+        plan?.playSession?.let { body.put("PlaySessionId", it) }
         postJson(path, body)
     }
 }

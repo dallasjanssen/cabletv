@@ -106,21 +106,24 @@ class JellyfinPlaybackTest {
                 {"Type":"Intro","StartTicks":100000000,"EndTicks":900000000},
                 {"Type":5,"StartTicks":0,"EndTicks":200000000},
                 {"Type":"Recap","StartTicks":0,"EndTicks":10000000},
+                {"Type":"Unknown","StartTicks":0,"EndTicks":10000000},
+                {"Type":0,"StartTicks":0,"EndTicks":10000000},
                 {"Type":"Intro","StartTicks":500,"EndTicks":100}
-            ], "TotalRecordCount": 5}
+            ], "TotalRecordCount": 7}
             """.trimIndent()
         )
         val segments = parseSegments(json)
-        assertEquals(3, segments.size)
+        assertEquals(4, segments.size)
         // Sorted by start time. Ticks are 100 nanoseconds, so 10,000 ticks make a millisecond.
         assertEquals(SegmentKind.Intro, segments[0].kind)
         assertEquals(0L, segments[0].startMs)
         assertEquals(20_000L, segments[0].endMs)
-        assertEquals(SegmentKind.Intro, segments[1].kind)
-        assertEquals(10_000L, segments[1].startMs)
-        assertEquals(90_000L, segments[1].endMs)
-        assertEquals(SegmentKind.Outro, segments[2].kind)
-        assertEquals(600_000L, segments[2].startMs)
+        assertEquals(SegmentKind.Recap, segments[1].kind)
+        assertEquals(SegmentKind.Intro, segments[2].kind)
+        assertEquals(10_000L, segments[2].startMs)
+        assertEquals(90_000L, segments[2].endMs)
+        assertEquals(SegmentKind.Outro, segments[3].kind)
+        assertEquals(600_000L, segments[3].startMs)
     }
 
     @Test
